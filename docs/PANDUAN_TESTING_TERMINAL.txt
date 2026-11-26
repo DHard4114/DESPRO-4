@@ -1,0 +1,170 @@
+================================================================================
+PANDUAN LENGKAP MENYALAKAN & TESTING SISTEM SMART-SANITATION eSOS VIA TERMINAL
+Kelompok 4 FTUI — Desain Proyek 2 (Windows PowerShell)
+================================================================================
+
+ALUR SISTEM:
+[Node WC / Mockup] -> [MQTT Mosquitto :1883] -> [Server Go :8000] -> [PostgreSQL :5432]
+                                                        |
+                                                        v
+                                           [REST API + WebSocket + Dashboard Web]
+
+================================================================================
+1. CEK & NYALAKAN DATABASE (PostgreSQL 17 - Port 5432)
+================================================================================
+
+-- Cek status service PostgreSQL:
+Get-Service postgresql-x64-17
+
+-- Jika status "Stopped", nyalakan (buka PowerShell sebagai Administrator):
+Start-Service postgresql-x64-17
+
+-- Cek port 5432 sudah aktif (Listen):
+Get-NetTCPConnection -LocalPort 5432 -ErrorAction SilentlyContinue
+
+-- Verifikasi database esos_db & daftar tabel:
+$env:PGPASSWORD="postgres"
+psql -U postgres -h localhost -d esos_db -c "\dt"
+
+-- (HANYA JIKA DB BARU / KOSONG) Buat DB & jalankan schema:
+$env:PGPASSWORD="postgres"
+psql -U postgres -h localhost -c "CREATE DATABASE esos_db;"
+psql -U postgres -h localhost -d esos_db -f "c:\Users\dapah\Documents\DESPRO\DESPRO2_SMART_SANITATION_MODULAR\src\server\database\postgres_schema.sql"
+
+
+================================================================================
+2. CEK & NYALAKAN MQTT BROKER (Mosquitto - Port 1883)
+================================================================================
+
+-- Cek status service Mosquitto:
+Get-Service mosquitto
+
+-- Jika status "Stopped", nyalakan (buka PowerShell sebagai Administrator):
+Start-Service mosquitto
+
+-- Cek port 1883 sudah aktif (Listen di 0.0.0.0:1883):
+Get-NetTCPConnection -LocalPort 1883 -ErrorAction SilentlyContinue
+
+-- (KHUSUS UJI DARI ESP32 / PERANGKAT LAIN VIA LAN/WIFI)
+-- Buka Firewall Windows port 1883 (jalankan PowerShell sebagai Administrator):
+New-NetFirewallRule -DisplayName "Mosquitto MQTT 1883" -Direction Inbound -Protocol TCP -LocalPort 1883 -Action Allow
+
+-- Cek IP Ethernet laptop (saat tersambung CPE220) & ping router:
+Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match "Ethernet|Wi-Fi" } | Select-Object InterfaceAlias, IPAddress
+ping 192.168.101.1
+
+
+================================================================================
+3. NYALAKAN BACKEND SERVER GO (REST API + ETL + WEBSOCKET + DASHBOARD)
+================================================================================
+CATATAN: Wajib masuk ke folder "src\server" agar folder "./static" Dashboard terbaca!
+
+-- Buka PowerShell Terminal 1:
+cd c:\Users\dapah\Documents\DESPRO\DESPRO2_SMART_SANITATION_MODULAR\src\server
+go run main.go
+
+-- Tanda SUKSES di Terminal 1:
+   * Berhasil terhubung ke PostgreSQL.
+   * Threshold Cache berhasil dimuat ke memory.
+   * Mesin ETL Pipeline berjalan.
+   * MQTT Subscriber terhubung ke broker.
+   * Berhasil subscribe ke topik: esos/+/+/telemetry
+   * HTTP Server (REST + WebSocket) mendengarkan di port :8000
+
+-- Buka tampilan Web Dashboard dari terminal:
+Start-Process "http://localhost:8000"
+
+
+================================================================================
+4. TESTING MQTT DENGAN SKRIP MOCKUP (TANPA HARDWARE ESP32)
+================================================================================
+
+-- Buka PowerShell Terminal 2:
+cd c:\Users\dapah\Documents\DESPRO\DESPRO2_SMART_SANITATION_MODULAR
+
+-- A) Uji Cepat Loopback 4 Skenario (Status, Telemetri, SOS, Command Servo):
+python src/scripts/mqtt_mockup_test.py --host 127.0.0.1 --port 1883
+
+-- B) Jalankan Simulator Pengirim Data Kontinyu (tiap 2 detik ke Dashboard & DB):
+python src/scripts/mqtt_mockup_test.py --host 127.0.0.1 --port 1883 --mode pub --interval 2
+
+   (Ganti 127.0.0.1 menjadi 192.168.101.2 jika ingin menguji via IP LAN CPE220)
+
+-- C) Alternatif Simulator versi Go (jika ingin pakai dummy_gateway):
+cd c:\Users\dapah\Documents\DESPRO\DESPRO2_SMART_SANITATION_MODULAR\src\scripts
+.\dummy_gateway.exe
+
+-- D) Monitor / Sniffer Live Semua Pesan MQTT (buka di terminal terpisah):
+cd c:\Users\dapah\Documents\DESPRO\DESPRO2_SMART_SANITATION_MODULAR
+python src/scripts/mqtt_mockup_test.py --host 127.0.0.1 --port 1883 --mode sub
+
+-- E) Uji Kirim Perintah Downlink Servo (1=LOCK, 2=UNLOCK, 3=FLUSH, 4=ANGLE):
+python src/scripts/mqtt_mockup_test.py --host 127.0.0.1 --port 1883 --mode cmd --cmd-id 1 --param 90
+
+
+================================================================================
+5. BUKA MQTT EXPLORER VIA TERMINAL (OPSIONAL - VISUAL MONITOR BROKER)
+================================================================================
+
+Start-Process "$env:LOCALAPPDATA\Programs\MQTT-Explorer\MQTT Explorer.exe"
+
+-- Pengaturan di MQTT Explorer:
+   Protocol : mqtt://
+   Host     : 127.0.0.1 (atau 192.168.101.2 saat tersambung LAN CPE220)
+   Port     : 1883
+   TLS      : OFF
+   User/Pass: Kosongkan (atau esos_gateway / gateway_secret)
+   Klik     : CONNECT
+
+
+================================================================================
+6. VERIFIKASI REST API & DATA MASUK KE DATABASE POSTGRESQL
+================================================================================
+
+-- Buka PowerShell Terminal 3:
+
+-- A) Uji REST API (ambil data telemetri terbaru WC_01 dalam format JSON):
+Invoke-RestMethod "http://localhost:8000/api/v1/nodes/WC_01/telemetry/latest" | ConvertTo-Json
+
+-- B) Cek 5 baris data terbaru yang baru masuk ke tabel telemetry_records:
+$env:PGPASSWORD="postgres"
+psql -U postgres -h localhost -d esos_db -c "SELECT node_code, sequence_no, water_level_cm, ammonia_ppm, h2s_ppm, battery_voltage, sos_triggered, received_at FROM telemetry_records ORDER BY received_at DESC LIMIT 5;"
+
+-- C) Cek total jumlah baris data tersimpan (cek apakah terus bertambah):
+$env:PGPASSWORD="postgres"
+psql -U postgres -h localhost -d esos_db -c "SELECT COUNT(*) AS total_data FROM telemetry_records;"
+
+-- D) Cek daftar node terdaftar & ambang batas alarm:
+$env:PGPASSWORD="postgres"
+psql -U postgres -h localhost -d esos_db -c "SELECT node_code, node_label, is_active FROM sanitation_nodes;"
+psql -U postgres -h localhost -d esos_db -c "SELECT metric_name, warning_value, critical_value, unit FROM node_threshold_configs;"
+
+
+================================================================================
+7. TESTING END-TO-END DENGAN HARDWARE FISIK (ESP32 + PROTOTIPE + CPE220)
+================================================================================
+
+Urutan penyalaan:
+1. Nyalakan Router/AP CPE220 & colok kabel LAN ke laptop.
+2. Pastikan IP Ethernet laptop cocok dengan MQTT_SERVER di:
+   src\firmware\gateway\include\config.h
+   (Jika Ethernet laptop = 192.168.101.2, samakan MQTT_SERVER ke "192.168.101.2").
+3. Pastikan Mosquitto & PostgreSQL berstatus "Running" (Langkah 1 & 2).
+4. Pastikan Firewall Windows port 1883 sudah dibuka (Langkah 2).
+5. Jalankan Server Go di Terminal 1 (Langkah 3) & buka http://localhost:8000.
+6. Nyalakan ESP32 Gateway (cek port COM & Serial Monitor jika dicolok USB):
+   [System.IO.Ports.SerialPort]::GetPortNames()
+7. Nyalakan ESP32 Node WC (kirim LoRa tiap 10 detik -> Gateway -> MQTT -> DB -> Dashboard).
+
+
+================================================================================
+8. CARA MENGHENTIKAN TESTING
+================================================================================
+
+-- Hentikan Server Go & Mockup:
+   Tekan Ctrl + C di masing-masing jendela PowerShell.
+
+-- (Opsional) Jika ingin mematikan service Mosquitto & PostgreSQL (Run as Admin):
+   Stop-Service mosquitto
+   Stop-Service postgresql-x64-17
+================================================================================
