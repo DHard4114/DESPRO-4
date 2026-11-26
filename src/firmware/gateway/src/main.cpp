@@ -1006,34 +1006,40 @@ void vTaskWiFiSupervisor(void *pvParameters) {
 
             // Inisialisasi Native MQTT client HANYA SEKALI begitu Wi-Fi connect
             if (!mqttStarted) {
-                Serial.printf("[NATIVE MQTT] Menginisialisasi esp-mqtt ke %s:%u...\n", MQTT_SERVER, (unsigned int)MQTT_PORT);
+                static char mqttUri[64];
+                snprintf(mqttUri, sizeof(mqttUri), "mqtt://%s:%u", MQTT_SERVER, (unsigned int)MQTT_PORT);
+                Serial.printf("[NATIVE MQTT] Menginisialisasi esp-mqtt ke %s...\n", mqttUri);
 
                 esp_mqtt_client_config_t mqtt_cfg = {};
 #if defined(ESP_IDF_VERSION) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
-                // Sintaks ESP-IDF v5.x (Arduino-ESP32 Core 3.x)
-                mqtt_cfg.broker.address.hostname = MQTT_SERVER;
-                mqtt_cfg.broker.address.port = MQTT_PORT;
+                // Sintaks ESP-IDF v5.x (Arduino-ESP32 Core 3.x) — Wajib pakai uri "mqtt://..."
+                mqtt_cfg.broker.address.uri = mqttUri;
                 mqtt_cfg.credentials.username = MQTT_USER;
                 mqtt_cfg.credentials.authentication.password = MQTT_PASS;
                 mqtt_cfg.credentials.client_id = clientId.c_str();
                 mqtt_cfg.session.last_will.topic = MQTT_TOPIC_STATUS;
                 mqtt_cfg.session.last_will.msg = "OFFLINE";
+                mqtt_cfg.session.last_will.msg_len = 7;
                 mqtt_cfg.session.last_will.qos = 0;
                 mqtt_cfg.session.last_will.retain = 0;
                 mqtt_cfg.session.keepalive = 30;
+                mqtt_cfg.network.reconnect_timeout_ms = 3000;
+                mqtt_cfg.network.timeout_ms = 5000;
                 mqtt_cfg.buffer.size = 1024;
 #else
                 // Sintaks ESP-IDF v4.x (Arduino-ESP32 Core 2.x / PlatformIO)
-                mqtt_cfg.host = MQTT_SERVER;
-                mqtt_cfg.port = MQTT_PORT;
+                mqtt_cfg.uri = mqttUri;
                 mqtt_cfg.username = MQTT_USER;
                 mqtt_cfg.password = MQTT_PASS;
                 mqtt_cfg.client_id = clientId.c_str();
                 mqtt_cfg.lwt_topic = MQTT_TOPIC_STATUS;
                 mqtt_cfg.lwt_msg = "OFFLINE";
+                mqtt_cfg.lwt_msg_len = 7;
                 mqtt_cfg.lwt_qos = 0;
                 mqtt_cfg.lwt_retain = 0;
                 mqtt_cfg.keepalive = 30;
+                mqtt_cfg.reconnect_timeout_ms = 3000;
+                mqtt_cfg.network_timeout_ms = 5000;
                 mqtt_cfg.buffer_size = 1024;
 #endif
 

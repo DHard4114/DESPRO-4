@@ -3,6 +3,11 @@
 
 #include <Arduino.h>
 
+// Kompatibilitas otomatis Arduino IDE (PlatformIO sudah mendefinisikan -D IS_NODE_WC)
+#ifndef IS_NODE_WC
+#define IS_NODE_WC
+#endif
+
 #ifdef IS_NODE_WC
 
 // ==========================================
@@ -45,7 +50,20 @@
 #define PIN_MQ136_AO      33
 #define PIN_BTN_SOS       27
 #define PIN_SERVO         26
-#define PIN_BATT_VOLT     34      // ADC1_CH6 (Input-only pin pada DevKit V1)
+// GPIO 34 (Battery ADC) tidak digunakan — tegangan baterai dipantau langsung via display LCD SCC
+
+// ==========================================
+// 2B. PARAMETER GEOMETRI TANGKI & KONVERSI PPM (Branch Amel)
+// ==========================================
+#define TANK_HEIGHT_CM          13.5f   // Tinggi fisik wadah septic tank portabel (cm)
+#define SENSOR_OFFSET_ABOVE_CM  0.0f    // Jarak pemasangan sensor di atas bibir tangki (cm);
+                                        // Ubah ke misal 25.0f jika JSN-SR04T dipasang di atas zona buta 25 cm.
+
+// Koefisien regresi kurva datasheet Winsen MQ (sesuai branch Amel: PPM = a * (Rs/R0)^b)
+#define MQ137_PPM_A             42.69f
+#define MQ137_PPM_B             -2.71f
+#define MQ136_PPM_A             36.98f
+#define MQ136_PPM_B             -3.08f
 
 // ==========================================
 // 3. KONTRAK PAYLOAD BINER MUTLAK

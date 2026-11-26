@@ -7,9 +7,9 @@
  * Sensors      : 
  *   - Winsen MQ-137 (Ammonia / NH3)  -> GPIO32 (ADC1_CH4)
  *   - Winsen MQ-136 (H2S)            -> GPIO33 (ADC1_CH5)
- *   - JSN-SR04T (Ultrasonic Tank)    -> TRIG: GPIO13, ECHO: GPIO12
- *   - Tombol Darurat SOS             -> GPIO27 (Input Pull-up)
- *   - Tegangan Baterai 1S Li-ion     -> GPIO34 (ADC1_CH6)
+ *   - JSN-SR04T (Ultrasonic Tank)    -> TRIG: GPIO13, ECHO: GPIO12 (Tinggi tangki: 13.5 cm)
+ *   - Tombol Darurat SOS             -> GPIO27 (Input Pull-up, respons cepat 100 ms)
+ *   - Tegangan Baterai               -> Dipantau via display LCD SCC (GPIO34 tidak digunakan)
  * Actuator     : 
  *   - Servo Kunci / Katup TD-8120MG  -> GPIO26 (PWM via ESP32Servo / FreeRTOS TaskActuator)
  * Transceiver  : Ai-Thinker Ra-02 (Semtech SX1278, 433.175 MHz) -> SPI Hardware
@@ -327,14 +327,16 @@ static bool enqueueActuatorCommand(uint8_t command_id, uint8_t parameter) {
 void vTaskSensors(void *pvParameters) {
     (void)pvParameters;
 
-    // Konfigurasi ADC1 (GPIO32, GPIO33, GPIO34)
+    // Konfigurasi ADC1 untuk sensor gas MQ (GPIO32, GPIO33)
+    // GPIO34 (baterai) tidak digunakan karena pemantauan baterai memakai display LCD SCC
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_MQ137_AO, ADC_11db);
     analogSetPinAttenuation(PIN_MQ136_AO, ADC_11db);
-    analogSetPinAttenuation(PIN_BATT_VOLT, ADC_11db);
 
     // Memuat konfigurasi kalibrasi MQ dari flash NVS
     loadMQCalibration();
+
+    bool sos_triggered_immediate = false;
 
     for (;;) {
         TelemetryPayload payload;
@@ -346,25 +348,31 @@ void vTaskSensors(void *pvParameters) {
         payload.uptime_seconds = (uint32_t)(millis() / 1000);
 
         // -------------------------------------------------------------
-        // A. PENGUKURAN SENSOR ULTRASONIK JSN-SR04T (LEVEL AIR TANGKI)
+        // A. PENGUKURAN SENSOR ULTRASONIK (LEVEL AIR TANGKI 13.5 CM)
         // -------------------------------------------------------------
         unsigned int dist = sonar.ping_cm();
+        const float SENSOR_TO_BOTTOM_CM = TANK_HEIGHT_CM + SENSOR_OFFSET_ABOVE_CM;
 
         if (dist == 0) {
             payload.water_level_cm = -1.0f;
-            Serial.println(F("[SENSOR US] JSN-SR04T: [NO_ECHO / OUT_OF_RANGE] (Ketinggian Air: INVALID)"));
-        } 
-        else if (dist < 25) {
-            payload.water_level_cm = -1.0f;
-            Serial.printf("[SENSOR US] JSN-SR04T: [BLIND_ZONE] Jarak: %u cm (< 25 cm zona buta) | Level Air: INVALID\n", dist);
-        } 
-        else {
-            payload.water_level_cm = -1.0f;
-            Serial.printf("[SENSOR US] JSN-SR04T: [ECHO_OK] Jarak Terbaca: %u cm | Level Air: N/A [TANK_GEOMETRY_UNCONFIGURED]\n", dist);
+            Serial.println(F("[SENSOR US] Ultrasonik: [NO_ECHO / OUT_OF_RANGE] (Level Air: -1.0 cm)"));
+        } else {
+            float level_air = SENSOR_TO_BOTTOM_CM - (float)dist;
+            if (level_air < 0.0f) level_air = 0.0f;
+            if (level_air > TANK_HEIGHT_CM) level_air = TANK_HEIGHT_CM;
+
+            payload.water_level_cm = level_air;
+            if (dist < 25) {
+                Serial.printf("[SENSOR US] Ultrasonik: [PERINGATAN ZONA BUTA JSN <25cm] Jarak: %u cm | Level Air: %.1f / %.1f cm\n",
+                              dist, level_air, TANK_HEIGHT_CM);
+            } else {
+                Serial.printf("[SENSOR US] Ultrasonik: [ECHO_OK] Jarak: %u cm | Level Air: %.1f / %.1f cm\n",
+                              dist, level_air, TANK_HEIGHT_CM);
+            }
         }
 
         // -------------------------------------------------------------
-        // B. PENGUKURAN SENSOR GAS MQ-137 (AMONIA / NH3)
+        // B. PENGUKURAN SENSOR GAS MQ-137 (AMONIA / NH3 — Rumus Branch Amel)
         // -------------------------------------------------------------
         float v_pin_137_mv = 0.0f;
         float v_ao_137_mv = 0.0f;
@@ -376,8 +384,14 @@ void vTaskSensors(void *pvParameters) {
 
         if (status_137 == CIRCUIT_OK && g_r0_valid_137 && g_r0_137 > 0.0f) {
             float ratio_137 = rs_137 / g_r0_137;
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | PPM: N/A [PPM_MODEL_UNCONFIGURED]\n",
-                          v_pin_137_mv, v_ao_137_mv, rs_137, ratio_137, g_r0_137);
+            // Rumus regresi kurva datasheet MQ-137 (branch Amel): PPM = 42.69 * (Rs/R0)^(-2.71)
+            float ppm_137 = MQ137_PPM_A * powf(ratio_137, MQ137_PPM_B);
+            if (isfinite(ppm_137) && ppm_137 >= 0.0f) {
+                if (ppm_137 > 5000.0f) ppm_137 = 5000.0f; // Batas kontrak validasi Gateway
+                payload.ammonia_ppm = ppm_137;
+            }
+            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | NH3=%.2f ppm\n",
+                          v_pin_137_mv, v_ao_137_mv, rs_137, ratio_137, g_r0_137, payload.ammonia_ppm);
         } else if (status_137 == CIRCUIT_OK) {
             Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Status: R0 BELUM TERKALIBRASI | PPM: N/A\n",
                           v_pin_137_mv, v_ao_137_mv, rs_137);
@@ -393,7 +407,7 @@ void vTaskSensors(void *pvParameters) {
         }
 
         // -------------------------------------------------------------
-        // C. PENGUKURAN SENSOR GAS MQ-136 (HIDROGEN SULFIDA / H2S)
+        // C. PENGUKURAN SENSOR GAS MQ-136 (HIDROGEN SULFIDA / H2S — Rumus Branch Amel)
         // -------------------------------------------------------------
         float v_pin_136_mv = 0.0f;
         float v_ao_136_mv = 0.0f;
@@ -405,8 +419,14 @@ void vTaskSensors(void *pvParameters) {
 
         if (status_136 == CIRCUIT_OK && g_r0_valid_136 && g_r0_136 > 0.0f) {
             float ratio_136 = rs_136 / g_r0_136;
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | PPM: N/A [PPM_MODEL_UNCONFIGURED]\n",
-                          v_pin_136_mv, v_ao_136_mv, rs_136, ratio_136, g_r0_136);
+            // Rumus regresi kurva datasheet MQ-136 (branch Amel): PPM = 36.98 * (Rs/R0)^(-3.08)
+            float ppm_136 = MQ136_PPM_A * powf(ratio_136, MQ136_PPM_B);
+            if (isfinite(ppm_136) && ppm_136 >= 0.0f) {
+                if (ppm_136 > 5000.0f) ppm_136 = 5000.0f; // Batas kontrak validasi Gateway
+                payload.h2s_ppm = ppm_136;
+            }
+            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | H2S=%.2f ppm\n",
+                          v_pin_136_mv, v_ao_136_mv, rs_136, ratio_136, g_r0_136, payload.h2s_ppm);
         } else if (status_136 == CIRCUIT_OK) {
             Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Status: R0 BELUM TERKALIBRASI | PPM: N/A\n",
                           v_pin_136_mv, v_ao_136_mv, rs_136);
@@ -422,33 +442,21 @@ void vTaskSensors(void *pvParameters) {
         }
 
         // -------------------------------------------------------------
-        // D. TEGANGAN CATU BATERAI (ADC1_CH6 / GPIO34)
+        // D. TEGANGAN BATERAI (DIPANTAU VIA DISPLAY LCD SCC — GPIO34 NONAKTIF)
         // -------------------------------------------------------------
-        const bool BATT_DIVIDER_PHYSICALLY_INSTALLED = false;
-
-        if (!BATT_DIVIDER_PHYSICALLY_INSTALLED) {
-            payload.battery_voltage = -1.0f;
-            Serial.println(F("[BATERAI] Rangkaian pembagi baterai fisik belum terpasang (GPIO34 floating). Nilai: N/A (-1.0V)"));
-        } else {
-            uint32_t batt_pin_mv = (uint32_t)analogReadMilliVolts(PIN_BATT_VOLT);
-            float v_batt = ((float)batt_pin_mv * 2.0f) / 1000.0f;
-            if (v_batt >= 2.80f && v_batt <= 4.35f) {
-                payload.battery_voltage = v_batt;
-                Serial.printf("[BATERAI] Tegangan Terbaca: %.2f V (Pin ADC: %u mV)\n", payload.battery_voltage, batt_pin_mv);
-            } else {
-                payload.battery_voltage = -1.0f;
-                Serial.printf("[BATERAI] Tegangan di luar batas wajar: %.2f V -> INVALID (-1.0V)\n", v_batt);
-            }
-        }
+        payload.battery_voltage = -1.0f;
+        Serial.println(F("[BATERAI] Monitoring tegangan via display LCD SCC (GPIO34 tidak digunakan; sentinel -1.0V)"));
 
         // -------------------------------------------------------------
         // E. DETEKSI TOMBOL DARURAT SOS (GPIO 27)
         // -------------------------------------------------------------
-        if (digitalRead(PIN_BTN_SOS) == LOW) {
+        if (sos_triggered_immediate || digitalRead(PIN_BTN_SOS) == LOW) {
             payload.sos_triggered = 1;
-            Serial.println(F("[EMERGENCY SOS] Tombol SOS ditekan! Mengirim perintah buka kunci otomatis ke servo..."));
-            // Buka kunci pintu secara otomatis saat tombol darurat ditekan
-            enqueueActuatorCommand(CMD_UNLOCK_DOOR, SERVO_ANGLE_UNLOCKED);
+            if (!sos_triggered_immediate) {
+                Serial.println(F("[EMERGENCY SOS] Tombol SOS ditekan! Mengirim perintah buka kunci otomatis ke servo..."));
+                enqueueActuatorCommand(CMD_UNLOCK_DOOR, SERVO_ANGLE_UNLOCKED);
+            }
+            sos_triggered_immediate = false;
         } else {
             payload.sos_triggered = 0;
         }
@@ -466,8 +474,16 @@ void vTaskSensors(void *pvParameters) {
         Serial.printf("[RTOS] TaskSensors selesai sampling. Sisa Stack: %u Bytes\n", (unsigned int)stackRem);
         Serial.println(F("------------------------------------------------------------------------"));
 
-        // Interval sampling telemetri: 10 detik
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        // Interval sampling telemetri 10 detik, tetapi tombol SOS dicek responsif tiap 100 ms
+        for (int step = 0; step < 100; step++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            if (digitalRead(PIN_BTN_SOS) == LOW) {
+                Serial.println(F("[EMERGENCY SOS] Tombol SOS ditekan! Membuka kunci servo & kirim paket darurat segera..."));
+                enqueueActuatorCommand(CMD_UNLOCK_DOOR, SERVO_ANGLE_UNLOCKED);
+                sos_triggered_immediate = true;
+                break; // Langsung kirim telemetri SOS tanpa menunggu 10 detik
+            }
+        }
     }
 }
 
