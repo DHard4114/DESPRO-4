@@ -204,8 +204,10 @@ static void loadMQCalibration() {
 static QueueHandle_t xQueueSensorData = NULL;
 static QueueHandle_t xQueueActuatorCmd = NULL;
 
-// Objek Radio SX1278 (Hardware SPI Bus)
-static SX1278 radio = new Module(PIN_LORA_NSS, PIN_LORA_DIO0, PIN_LORA_RESET, RADIOLIB_NC, SPI, SPISettings(1000000, MSBFIRST, SPI_MODE0));
+// Objek Radio SX1278 (Hardware SPI Bus 250 kHz; reset hardware 20ms/100ms dilakukan manual di setup()
+// sehingga parameter rst RadioLib diisi RADIOLIB_NC agar tidak tertimpa reset 5ms yang terlalu singkat)
+#define LORA_SPI_CLOCK_HZ     250000
+static SX1278 radio = new Module(PIN_LORA_NSS, PIN_LORA_DIO0, RADIOLIB_NC, RADIOLIB_NC, SPI, SPISettings(LORA_SPI_CLOCK_HZ, MSBFIRST, SPI_MODE0));
 
 // Objek Sensor Ultrasonik JSN-SR04T (Rentang ukur maksimum: 400 cm)
 static NewPing sonar(PIN_TRIG_US, PIN_ECHO_US, 400);
@@ -633,8 +635,49 @@ void vTaskLoRaTx(void *pvParameters) {
 }
 
 // =========================================================================================
-// 8. SETUP SISTEM UTAMA
+// 8. DIAGNOSTIK SPI PROBE LANGSUNG SX1278 & SETUP SISTEM UTAMA
 // =========================================================================================
+static uint8_t readSX1278Register(uint8_t address) {
+    SPI.beginTransaction(SPISettings(LORA_SPI_CLOCK_HZ, MSBFIRST, SPI_MODE0));
+    digitalWrite(PIN_LORA_NSS, LOW);
+    SPI.transfer(address & 0x7F); // MSB = 0: operasi baca register
+    uint8_t value = SPI.transfer(0x00);
+    digitalWrite(PIN_LORA_NSS, HIGH);
+    SPI.endTransaction();
+    return value;
+}
+
+static void writeSX1278Register(uint8_t address, uint8_t value) {
+    SPI.beginTransaction(SPISettings(LORA_SPI_CLOCK_HZ, MSBFIRST, SPI_MODE0));
+    digitalWrite(PIN_LORA_NSS, LOW);
+    SPI.transfer(address | 0x80); // MSB = 1: operasi tulis register
+    SPI.transfer(value);
+    digitalWrite(PIN_LORA_NSS, HIGH);
+    SPI.endTransaction();
+}
+
+static bool probeSX1278() {
+    for (uint8_t attempt = 1; attempt <= 3; attempt++) {
+        uint8_t version = readSX1278Register(0x42);
+        Serial.printf("   [LORA SPI PROBE] Attempt %u/3 | RegVersion=0x%02X\n", attempt, version);
+        if (version == 0x12) {
+            uint8_t opBefore = readSX1278Register(0x01);
+            writeSX1278Register(0x01, 0x80); // LoRa Sleep
+            delay(5);
+            uint8_t opSleep = readSX1278Register(0x01);
+            writeSX1278Register(0x01, 0x81); // LoRa Standby
+            delay(5);
+            uint8_t opStandby = readSX1278Register(0x01);
+            Serial.printf("   [LORA SPI WRITE TEST] RegOpMode: awal=0x%02X | tulis 0x80 -> 0x%02X | tulis 0x81 -> 0x%02X\n",
+                          opBefore, opSleep, opStandby);
+            return true;
+        }
+        delay(20);
+    }
+    Serial.println(F("   [LORA SPI PROBE] GAGAL: RegVersion bukan 0x12 (0x00=daya/SCK/MISO/RST, 0xFF=MISO/NSS lepas)."));
+    return false;
+}
+
 void setup() {
     Serial.begin(115200);
     delay(1000); // Waktu stabilisasi Serial UART pada boot
@@ -661,6 +704,7 @@ void setup() {
     // 3. Pre-inisialisasi NSS ke HIGH agar SX1278 tidak merespons noise boot ESP32
     pinMode(PIN_LORA_NSS, OUTPUT);
     digitalWrite(PIN_LORA_NSS, HIGH);
+    delay(10);
 
     // 4. Hardware Reset SX1278 (LOW 20 ms, Settling time 100 ms)
     Serial.print(F("1. Melakukan Hardware Reset SX1278 (RST:15)... "));
@@ -671,11 +715,16 @@ void setup() {
     delay(100);
     Serial.println(F("[OK]"));
 
-    // 5. Inisialisasi Bus Hardware SPI
+    // 5. Inisialisasi Bus Hardware SPI Eksplisit (Non-default pins: SCK=21, MISO=19, MOSI=18)
     Serial.printf("2. Inisialisasi Hardware SPI (SCK:%d, MISO:%d, MOSI:%d, NSS:%d)... ",
                   PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_NSS);
     SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, -1);
+    delay(50);
     Serial.println(F("[OK]"));
+
+    // 5B. Probe Register 0x42 langsung via SPI untuk verifikasi fisik sebelum RadioLib
+    Serial.println(F("2B. Verifikasi SPI Probe RegVersion (0x42)..."));
+    probeSX1278();
 
     // 6. Inisialisasi Register Radio SX1278 dengan Retry Loop
     Serial.print(F("3. Menghubungi Register Chip Semtech SX1278... "));
@@ -683,7 +732,7 @@ void setup() {
     for (int attempt = 1; attempt <= 3; attempt++) {
         initState = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_POWER);
         if (initState == RADIOLIB_ERR_NONE) break;
-        delay(50);
+        delay(100);
     }
 
     if (initState == RADIOLIB_ERR_NONE) {
