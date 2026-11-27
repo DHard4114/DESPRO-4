@@ -5,1631 +5,649 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Smart-Sanitation eSOS — Universitas Indonesia</title>
   <link rel="icon" type="image/png" href="/assets/brand/makara_big.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
-          },
-          colors: {
-            'brand-primary': '#FFD400',
-            'brand-secondary': '#0F1B3D',
-            'bg-root': '#F7F5EF',
-            'text-primary': '#1C2233',
-            'text-secondary': '#6B7280',
-            'status-ok': '#1E8E5A',
-            'status-warning': '#B8791A',
-            'status-critical': '#C0392B',
-          },
-        },
-      },
-    };
-  </script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <style>
-    :root {
-      --color-brand-primary: #FFD400;
-      --color-brand-secondary: #0F1B3D;
-      --color-bg-root: #F7F5EF;
-      --color-border: #E2E8F0;
-      --color-text-primary: #1C2233;
-      --color-text-secondary: #6B7280;
-      --status-normal: #1E8E5A;
-      --status-warning: #B8791A;
-      --status-critical: #C0392B;
-    }
-
-    * { box-sizing: border-box; }
-    body {
-      background-color: #F8FAFC;
-      color: var(--color-text-primary);
-      font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
-      font-variant-numeric: lining-nums tabular-nums;
-      -webkit-font-smoothing: antialiased;
-      margin: 0;
-    }
-
-    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
-    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
-    .custom-scroll::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; }
-    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
-
-    /* Sidebar Expand Behavior (identik sinergi1-dopfma) */
-    .app-sidebar {
-      width: 4.5rem;
-      background-color: #0F1B3D;
-      border-right: 1px solid rgb(255 255 255 / 0.12);
-      transition: width 200ms cubic-bezier(0.2, 0, 0, 1), box-shadow 200ms ease;
-    }
-    .app-sidebar.is-open {
-      width: 15.5rem;
-      box-shadow: 14px 0 30px rgb(15 27 61 / 0.18);
-    }
-    .sidebar-brand-text {
-      max-width: 0;
-      opacity: 0;
-      transition: max-width 200ms ease, opacity 200ms ease;
-    }
-    .app-sidebar.is-open .sidebar-brand-text {
-      max-width: 11rem;
-      opacity: 1;
-    }
-    .sidebar-nav-label {
-      width: 0;
-      margin-left: 0;
-      opacity: 0;
-      transition: width 200ms ease, margin 200ms ease, opacity 200ms ease;
-    }
-    .app-sidebar.is-open .sidebar-nav-label {
-      width: 9.5rem;
-      margin-left: 0.75rem;
-      opacity: 1;
-    }
-
-    /* Card & Control Language */
-    .ui-card {
-      background: #FFFFFF;
-      border: 1px solid #E2E8F0;
-      border-radius: 1rem;
-      box-shadow: 0 2px 10px rgb(15 27 61 / 0.025);
-      transition: box-shadow 200ms ease, border-color 200ms ease;
-    }
-    .ui-card:hover {
-      box-shadow: 0 8px 26px rgb(15 27 61 / 0.045);
-    }
-
-    .ui-form-input, .ui-select {
-      height: 2.5rem;
-      padding: 0 0.75rem;
-      border: 1px solid #DBE2EA;
-      border-radius: 0.625rem;
-      background: #FFFFFF;
-      color: #1E293B;
-      font-size: 0.8125rem;
-      font-weight: 500;
-      transition: border-color 150ms ease, box-shadow 150ms ease;
-    }
-    .ui-form-input:hover, .ui-select:hover { border-color: #94A3B8; }
-    .ui-form-input:focus, .ui-select:focus {
-      outline: none;
-      border-color: #0F1B3D;
-      box-shadow: 0 0 0 3px rgb(15 27 61 / 0.09);
-    }
-
-    .ui-segments {
-      display: inline-flex;
-      gap: 0.25rem;
-      padding: 0.25rem;
-      border: 1px solid #E2E8F0;
-      border-radius: 0.75rem;
-      background: #F1F5F9;
-    }
-    .ui-segment {
-      height: 2rem;
-      padding: 0 0.75rem;
-      border-radius: 0.5rem;
-      font-size: 0.75rem;
-      font-weight: 500;
-      color: #64748B;
-      background: transparent;
-      border: 0;
-      cursor: pointer;
-      transition: all 150ms ease;
-      white-space: nowrap;
-    }
-    .ui-segment.active {
-      background: #FFFFFF;
-      color: #0F1B3D;
-      font-weight: 600;
-      box-shadow: 0 1px 3px rgb(15 27 61 / 0.1);
-    }
-
-    .pulse-dot {
-      animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-    }
-    @keyframes pulse-ring {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(1.12); }
-    }
-
-    th.sortable { cursor: pointer; user-select: none; }
-    th.sortable:hover { background-color: #EEF2F6; color: #0F1B3D; }
-
-    @media (max-width: 767px) {
-      .app-sidebar {
-        position: relative !important;
-        width: 100% !important;
-        height: auto !important;
-        order: 2;
-        border-right: 0;
-        border-top: 1px solid rgb(255 255 255 / 0.14);
-      }
-      .sidebar-brand, .sidebar-pin-btn { display: none !important; }
-      .sidebar-nav-list {
-        flex-direction: row !important;
-        justify-content: space-around;
-        padding: 0.35rem !important;
-      }
-      .sidebar-nav-btn {
-        flex: 1;
-        flex-direction: column !important;
-        justify-content: center !important;
-        padding: 0.5rem !important;
-        gap: 0.25rem;
-      }
-      .sidebar-nav-label {
-        width: auto !important;
-        margin-left: 0 !important;
-        opacity: 1 !important;
-        font-size: 0.6875rem !important;
-      }
-      .main-with-sidebar { margin-left: 0 !important; }
-    }
-  </style>
+  <link rel="stylesheet" href="/assets/css/esos-makara.css" />
 </head>
-<body class="h-dvh w-full overflow-hidden">
+<body>
+  <div class="app-shell">
+    <div class="app-frame">
 
-  <!-- APP SHELL (identik ProtectedLayout sinergi1-dopfma) -->
-  <div class="h-dvh w-full bg-slate-50 flex overflow-hidden p-0 sm:p-1 lg:p-2">
-    <div class="relative bg-white w-full h-full sm:rounded-xl lg:rounded-2xl shadow-xl flex flex-col md:flex-row overflow-hidden border border-slate-200">
-
-      <!-- SIDEBAR MAKARA NAVY (#0F1B3D) -->
-      <aside id="app-sidebar"
+      <!-- ================================================================ -->
+      <!-- SIDEBAR MAKARA NAVY (#0F1B3D)                                    -->
+      <!-- ================================================================ -->
+      <aside id="app-sidebar" class="app-sidebar"
              onmouseenter="setSidebarHover(true)"
-             onmouseleave="setSidebarHover(false)"
-             aria-label="Navigasi utama"
-             class="app-sidebar absolute inset-y-0 left-0 z-40 flex flex-col shrink-0">
+             onmouseleave="setSidebarHover(false)">
 
-        <!-- Brand Header dengan Logo Makara UI -->
-        <div class="sidebar-brand relative flex shrink-0 items-center h-16 border-b border-white/10">
-          <div class="absolute inset-y-0 left-0 flex w-[4.5rem] items-center justify-center">
-            <img src="/assets/brand/makara_big.png"
-                 alt="Logo Universitas Indonesia"
-                 class="h-9 w-9 object-contain select-none" />
+        <!-- Brand Universitas Indonesia -->
+        <div class="sidebar-brand">
+          <div class="sidebar-logo-box">
+            <img src="/assets/brand/makara_big.png" alt="Logo Makara UI" />
           </div>
-          <div class="sidebar-brand-text absolute left-[4.75rem] top-1/2 -translate-y-1/2 flex flex-col justify-center overflow-hidden">
-            <span class="whitespace-nowrap text-sm font-semibold leading-tight text-white">Universitas Indonesia</span>
-            <span class="mt-0.5 whitespace-nowrap text-[10px] font-medium text-[#FFD400]">Smart-Sanitation eSOS</span>
+          <div class="sidebar-brand-text">
+            <span class="brand-univ">Universitas Indonesia</span>
+            <span class="brand-sub">Smart-Sanitation eSOS</span>
           </div>
         </div>
 
-        <!-- Menu Navigasi (2 Fitur Utama: Dashboard & Data Telemetri) -->
-        <div class="py-4 flex-1 overflow-y-auto overflow-x-hidden custom-scroll">
-          <nav class="sidebar-nav-list flex flex-col gap-1">
-            <button type="button" id="nav-dashboard" onclick="switchView('dashboard')"
-                    class="sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-white font-semibold bg-white/[0.11] border-l-[3px] border-[#FFD400]">
-              <span class="w-6 flex justify-center items-center shrink-0">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 14l4-4 4 4 5-6" />
+        <!-- Navigasi 2 Halaman Utama -->
+        <div class="sidebar-body custom-scroll">
+          <nav class="sidebar-nav-list" aria-label="Navigasi Utama">
+            <button id="nav-dashboard" type="button" class="sidebar-nav-btn active" onclick="switchView('dashboard')">
+              <span class="sidebar-nav-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+                  <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+                  <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+                  <rect x="3" y="16" width="7" height="5" rx="1"></rect>
                 </svg>
               </span>
-              <span class="sidebar-nav-label text-sm whitespace-nowrap overflow-hidden">Dashboard</span>
+              <span class="sidebar-nav-label">Dashboard</span>
             </button>
 
-            <button type="button" id="nav-table" onclick="switchView('table')"
-                    class="sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-slate-300 hover:text-white hover:bg-white/[0.06] border-l-[3px] border-transparent">
-              <span class="w-6 flex justify-center items-center shrink-0">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-7 7h6m-6 4h6" />
+            <button id="nav-table" type="button" class="sidebar-nav-btn" onclick="switchView('table')">
+              <span class="sidebar-nav-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 5h18"></path>
+                  <path d="M3 10h18"></path>
+                  <path d="M3 15h18"></path>
+                  <path d="M3 20h18"></path>
+                  <path d="M8 5v15"></path>
+                  <path d="M16 5v15"></path>
                 </svg>
               </span>
-              <span class="sidebar-nav-label text-sm whitespace-nowrap overflow-hidden">Data Telemetri</span>
+              <span class="sidebar-nav-label">Data Telemetri</span>
             </button>
           </nav>
         </div>
 
-        <!-- Tombol Pin / Tutup Sidebar -->
-        <button type="button" id="sidebar-pin-btn" onclick="toggleSidebarPin()"
-                title="Sematkan / Tutup Navigasi"
-                class="sidebar-pin-btn hidden md:flex items-center justify-center h-11 border-t border-white/10 text-slate-400 hover:text-white transition-colors">
-          <svg id="sidebar-pin-icon" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+        <!-- Pin Sidebar -->
+        <button type="button" class="sidebar-pin-btn" onclick="toggleSidebarPin()" title="Kunci / Buka Sidebar">
+          <svg id="sidebar-pin-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transition:transform 200ms ease">
+            <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
         </button>
       </aside>
 
-      <!-- MAIN WORKSPACE -->
-      <main id="main-content" class="main-with-sidebar min-w-0 min-h-0 flex-1 flex flex-col bg-white overflow-hidden relative md:ml-[4.5rem]">
+      <!-- ================================================================ -->
+      <!-- MAIN WORKSPACE                                                   -->
+      <!-- ================================================================ -->
+      <div class="main-workspace">
 
-        <!-- TOPBAR PUTIH BERSIH (h-14 / 3.5rem) -->
-        <header class="h-14 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 shrink-0 relative z-30">
-          <!-- Breadcrumb Kiri -->
-          <div class="flex items-center gap-2.5 min-w-0">
-            <img src="/assets/brand/makara_big.png" alt="UI" class="h-7 w-7 object-contain md:hidden shrink-0" />
-            <div class="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span class="text-slate-400 font-medium hidden sm:inline">Smart-Sanitation eSOS</span>
-              <span class="text-slate-300 hidden sm:inline">/</span>
-              <span id="topbar-title" class="font-semibold text-[#0F1B3D] truncate">Dashboard Monitoring</span>
+        <!-- TOPBAR PUTIH -->
+        <header class="app-topbar">
+          <div class="topbar-left">
+            <img class="topbar-mobile-logo" src="/assets/brand/makara_big.png" alt="Logo UI" />
+            <div class="breadcrumb">
+              <span class="breadcrumb-root">FTUI Kelompok 4</span>
+              <span class="breadcrumb-sep">/</span>
+              <span id="topbar-title" class="breadcrumb-curr">Dashboard Monitoring</span>
             </div>
           </div>
 
-          <!-- Indikator Status Kanan -->
-          <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-            <!-- WebSocket Pill -->
-            <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-600">
-              <span id="ws-dot" class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
-              <span class="hidden sm:inline">Stream:</span>
-              <span id="ws-status-text" class="font-semibold text-amber-700">CONNECTING</span>
+          <div class="topbar-right">
+            <div class="status-pill" title="Status WebSocket Server Lokal">
+              <span id="ws-dot" class="dot dot-warn"></span>
+              <span class="hide-sm">WS:</span>
+              <span id="ws-status-text" class="txt-warn">CONNECTING</span>
             </div>
 
-            <!-- Gateway Pill -->
-            <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-600">
-              <span id="gw-dot" class="w-2 h-2 rounded-full bg-[#1E8E5A]"></span>
-              <span>GW-01:</span>
-              <span id="gw-status-text" class="font-semibold text-[#1E8E5A]">ONLINE</span>
+            <div class="status-pill hide-sm" title="Mode Jaringan Intranet Blank-Spot Offline">
+              <span class="dot dot-ok"></span>
+              <span>OFFLINE INTRANET</span>
             </div>
 
-            <!-- Live Clock WIB -->
-            <div class="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0F1B3D]/5 border border-[#0F1B3D]/15 text-[11px] font-mono font-semibold text-[#0F1B3D]">
-              <span id="live-clock">--:--:-- WIB</span>
-            </div>
+            <div class="status-pill clock" id="live-clock">--:--:-- WIB</div>
           </div>
         </header>
 
         <!-- BANNER DARURAT SOS -->
-        <div id="emergency-banner" class="hidden bg-[#C0392B] text-white px-5 py-3 border-b border-red-300 shrink-0 z-20">
-          <div class="flex items-center justify-between gap-4">
-            <div class="flex items-center gap-3">
-              <span class="relative flex h-3 w-3 shrink-0">
-                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
-                <span class="relative inline-flex rounded-full h-3 w-3 bg-white"></span>
-              </span>
-              <span id="emergency-text" class="text-xs sm:text-sm font-semibold tracking-wide">
-                ALARM DARURAT: Tombol SOS pada bilik sanitasi terdeteksi aktif!
-              </span>
-            </div>
-            <button type="button" onclick="dismissEmergency()"
-                    class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
-              Tutup
-            </button>
+        <div id="emergency-banner" class="emergency-banner hidden" role="alert">
+          <div class="emergency-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+              <line x1="12" y1="9" x2="12" y2="13"></line>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <span id="emergency-text">PERINGATAN DARURAT: Tombol SOS aktif!</span>
           </div>
+          <button type="button" class="btn-dismiss" onclick="dismissEmergency()">Tutup</button>
         </div>
 
-        <!-- =============================================================== -->
-        <!-- VIEW 1: DASHBOARD REAL-TIME & HISTORIS                          -->
-        <!-- =============================================================== -->
-        <section id="view-dashboard" class="flex-1 overflow-y-auto p-4 sm:p-5 lg:p-6 custom-scroll" style="background-color: #F7F5EF;">
+        <!-- ============================================================== -->
+        <!-- CANVAS KONTEN (#F7F5EF MAKARA CREAM)                           -->
+        <!-- ============================================================== -->
+        <main class="view-canvas custom-scroll">
 
-          <!-- Header Halaman Dashboard -->
-          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
-            <div class="flex items-start gap-3.5">
-              <div class="h-12 w-12 rounded-xl bg-[#0F1B3D] p-2 flex items-center justify-center shadow-sm shrink-0 border border-[#FFD400]/40">
-                <img src="/assets/brand/makara_big.png" alt="Makara UI" class="h-full w-full object-contain" />
-              </div>
-              <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[#FFD400]/30 text-[#0F1B3D] border border-[#FFD400]">
-                    FTUI Kelompok 4
-                  </span>
-                  <span class="text-xs font-medium text-slate-500">Sistem Monitoring Sanitasi Darurat Pasca-Bencana</span>
+          <!-- ============================================================ -->
+          <!-- VIEW 1: DASHBOARD MONITORING                                 -->
+          <!-- ============================================================ -->
+          <section id="view-dashboard">
+            <div class="page-header">
+              <div class="page-title-wrap">
+                <div class="makara-badge-box">
+                  <img src="/assets/brand/makara_big.png" alt="Makara Universitas Indonesia" />
                 </div>
-                <h1 class="text-xl sm:text-2xl font-semibold text-[#0F1B3D] tracking-tight mt-0.5">
-                  Dashboard Pemantauan Smart-Sanitation eSOS
-                </h1>
-                <p class="text-xs text-slate-500 mt-0.5">
-                  LoRa SX1278 433.175 MHz (SF9/BW125) &bull; ESP32 Gateway + RTC DS3231 &bull; Go ETL &bull; PostgreSQL 17
-                </p>
-              </div>
-            </div>
-
-            <!-- Kontrol Cepat Kanan: Node Selector + Sinkronisasi Terakhir -->
-            <div class="flex items-center gap-3 flex-wrap">
-              <div class="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs">
-                <label for="dash-node-select" class="text-[11px] font-semibold text-slate-500">Node:</label>
-                <select id="dash-node-select" onchange="onDashboardNodeChange()" class="text-xs font-semibold text-[#0F1B3D] bg-transparent focus:outline-none cursor-pointer">
-                  <option value="WC_01">WC_01 — Bilik Sanitasi Darurat 1</option>
-                </select>
-              </div>
-              <div class="flex items-center gap-2.5 bg-white px-4 py-2 rounded-xl border border-slate-200 shadow-xs">
-                <span class="w-2.5 h-2.5 rounded-full bg-[#1E8E5A] pulse-dot shrink-0"></span>
-                <div class="flex flex-col leading-tight">
-                  <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Update Terakhir</span>
-                  <span id="last-update" class="text-xs font-mono font-semibold text-[#0F1B3D]">Menunggu data...</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- BARIS 1: 4 KARTU KPI UTAMA -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-
-            <!-- KPI 1: Level Air Tangki (13.5 cm) -->
-            <div class="ui-card p-5 flex flex-col justify-between">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-3">
-                  <span class="text-xs font-semibold text-slate-500">Ketinggian Limbah Tangki</span>
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">JSN-SR04T</span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                  <span id="val-water" class="text-3xl font-bold text-[#0F1B3D] tracking-tight">--</span>
-                  <span id="unit-water" class="text-xs font-semibold text-slate-400">cm</span>
-                </div>
-              </div>
-              <div class="mt-4 pt-3 border-t border-slate-100">
-                <div class="flex justify-between text-[11px] font-medium text-slate-500 mb-1.5">
-                  <span>Kapasitas Wadah (13.5 cm)</span>
-                  <span id="txt-water-pct" class="font-semibold text-[#0F1B3D]">--%</span>
-                </div>
-                <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200/80">
-                  <div id="bar-water" class="bg-[#0F1B3D] h-2 rounded-full transition-all duration-500" style="width: 0%"></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- KPI 2: Amonia NH3 -->
-            <div class="ui-card p-5 flex flex-col justify-between">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-3">
-                  <span class="text-xs font-semibold text-slate-500">Gas Amonia (NH₃)</span>
-                  <span id="badge-nh3" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">MENUNGGU</span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                  <span id="val-nh3" class="text-3xl font-bold text-[#0F1B3D] tracking-tight">--</span>
-                  <span id="unit-nh3" class="text-xs font-semibold text-slate-400">ppm</span>
-                </div>
-              </div>
-              <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span class="font-medium">Sensor MQ-137</span>
-                <span class="font-mono text-slate-600">Aman &le; 15 ppm</span>
-              </div>
-            </div>
-
-            <!-- KPI 3: Hidrogen Sulfida H2S -->
-            <div class="ui-card p-5 flex flex-col justify-between">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-3">
-                  <span class="text-xs font-semibold text-slate-500">Gas H₂S (Bau Busuk)</span>
-                  <span id="badge-h2s" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">MENUNGGU</span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                  <span id="val-h2s" class="text-3xl font-bold text-[#0F1B3D] tracking-tight">--</span>
-                  <span id="unit-h2s" class="text-xs font-semibold text-slate-400">ppm</span>
-                </div>
-              </div>
-              <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span class="font-medium">Sensor MQ-136</span>
-                <span class="font-mono text-slate-600">Aman &le; 2.0 ppm</span>
-              </div>
-            </div>
-
-            <!-- KPI 4: Status Darurat SOS & Daya SCC -->
-            <div class="ui-card p-5 flex flex-col justify-between">
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-3">
-                  <span class="text-xs font-semibold text-slate-500">Status Darurat &amp; Paket</span>
-                  <span id="badge-sos" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#E6F4EC] text-[#1E8E5A] border border-emerald-200">AMAN</span>
-                </div>
-                <div class="flex items-baseline gap-2">
-                  <span id="val-seq" class="text-3xl font-bold text-[#0F1B3D] tracking-tight">#--</span>
-                  <span class="text-xs font-semibold text-slate-400">Seq Terakhir</span>
-                </div>
-              </div>
-              <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <span class="font-medium">Baterai Sistem</span>
-                <span id="val-batt-label" class="font-semibold text-[#0F1B3D]">Display LCD SCC</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- SEPARATOR SCADA: TELEMETRI REAL-TIME -->
-          <div class="w-full border-y border-slate-300/90 py-3.5 mb-5">
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-1 h-8 rounded-full bg-[#1E8E5A]"></div>
                 <div>
-                  <h2 class="text-base font-semibold text-[#1C2233]">Telemetri Real-Time &amp; Kendali Aktuator</h2>
-                  <p class="text-xs text-slate-500">Grafik live dari PostgreSQL + WebSocket serta kontrol servo pintu/katup</p>
-                </div>
-              </div>
-              <button type="button" onclick="refreshDashboardHistory()"
-                      class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs font-semibold text-[#0F1B3D] transition">
-                Muat Ulang Grafik
-              </button>
-            </div>
-          </div>
-
-          <!-- BARIS 2: GRAFIK (2/3) + KENDALI SERVO & SPESIFIKASI (1/3) -->
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
-            <!-- Kiri: 2 Grafik -->
-            <div class="lg:col-span-2 grid grid-cols-1 xl:grid-cols-2 gap-5">
-              <!-- Grafik Gas -->
-              <div class="ui-card p-5 flex flex-col">
-                <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 gap-2">
-                  <div>
-                    <h3 class="text-sm font-semibold text-[#0F1B3D]">Tren Konsentrasi Gas</h3>
-                    <p class="text-[11px] text-slate-500">Amonia (NH₃) &amp; H₂S dalam ppm</p>
+                  <div class="tag-row">
+                    <span class="tag-gold">DESPRO 2 &bull; FTUI</span>
+                    <span class="tag-sub">Universitas Indonesia &bull; Blank-Spot CPE220</span>
                   </div>
-                  <div class="flex items-center gap-3 text-[11px] font-medium text-slate-600">
-                    <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#B8791A]"></span>NH₃</span>
-                    <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#C0392B]"></span>H₂S</span>
-                  </div>
-                </div>
-                <div class="h-60 w-full relative">
-                  <canvas id="gasChart"></canvas>
+                  <h1 class="page-h1">Dashboard Monitoring Smart-Sanitation eSOS</h1>
+                  <p class="page-desc">
+                    Telemetri LoRa 433 MHz &rarr; MQTT &rarr; PostgreSQL secara real-time tanpa ketergantungan internet.
+                  </p>
                 </div>
               </div>
 
-              <!-- Grafik Level Air -->
-              <div class="ui-card p-5 flex flex-col">
-                <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 gap-2">
-                  <div>
-                    <h3 class="text-sm font-semibold text-[#0F1B3D]">Level Air Septic Tank</h3>
-                    <p class="text-[11px] text-slate-500">Ketinggian terukur (cm) — Maks 13.5 cm</p>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-mono font-semibold">JSN-SR04T</span>
-                </div>
-                <div class="h-60 w-full relative">
-                  <canvas id="waterChart"></canvas>
-                </div>
-              </div>
-            </div>
-
-            <!-- Kanan: Kendali Servo + Ringkasan Arsitektur -->
-            <div class="flex flex-col gap-5">
-              <div class="ui-card p-5">
-                <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
-                  <div>
-                    <h3 class="text-sm font-semibold text-[#0F1B3D]">Kendali Aktuator Servo</h3>
-                    <p class="text-[11px] text-slate-500">TD-8120MG (GPIO 26) via REST Idempotent</p>
-                  </div>
-                  <span class="px-2 py-0.5 rounded bg-[#FFD400]/30 text-[#0F1B3D] text-[10px] font-bold">QoS 1</span>
-                </div>
-
-                <div class="grid grid-cols-1 gap-2.5">
-                  <button type="button" onclick="sendCommand('OPEN_VALVE', 90)"
-                          class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-[#0F1B3D] hover:bg-[#1A2D5E] text-white border-b-2 border-[#FFD400] transition active:scale-[0.99]">
-                    Buka Kunci / Katup (90°)
-                  </button>
-                  <button type="button" onclick="sendCommand('CLOSE_VALVE', 0)"
-                          class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-[#0F1B3D] border border-slate-200 transition active:scale-[0.99]">
-                    Tutup Kunci / Katup (0°)
-                  </button>
-                  <button type="button" onclick="sendCommand('FLUSH_TANK', 90)"
-                          class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-[#996300] border border-amber-200 transition active:scale-[0.99]">
-                    Siram Otomatis (Flush Valve)
-                  </button>
-                </div>
-
-                <div id="actuator-alert" class="hidden mt-3 p-2.5 rounded-xl border text-xs font-medium"></div>
-              </div>
-
-              <div class="ui-card p-5">
-                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Spesifikasi Sistem Aktif</h3>
-                <dl class="space-y-2 text-xs">
-                  <div class="flex justify-between py-1 border-b border-slate-100">
-                    <dt class="text-slate-500">Radio LoRa</dt>
-                    <dd class="font-mono font-semibold text-[#0F1B3D]">433.175 MHz • SF9</dd>
-                  </div>
-                  <div class="flex justify-between py-1 border-b border-slate-100">
-                    <dt class="text-slate-500">Tinggi Septic Tank</dt>
-                    <dd class="font-mono font-semibold text-[#0F1B3D]">13.5 cm (Portabel)</dd>
-                  </div>
-                  <div class="flex justify-between py-1 border-b border-slate-100">
-                    <dt class="text-slate-500">Failover Gateway</dt>
-                    <dd class="font-mono font-semibold text-[#0F1B3D]">LittleFS + RTC DS3231</dd>
-                  </div>
-                  <div class="flex justify-between py-1">
-                    <dt class="text-slate-500">Basis Data</dt>
-                    <dd class="font-mono font-semibold text-[#1E8E5A]">PostgreSQL 17 (UUIDv7)</dd>
-                  </div>
-                </dl>
-              </div>
-            </div>
-          </div>
-
-          <!-- SEPARATOR SCADA: RINGKASAN REKAMAN TERBARU -->
-          <div class="w-full border-y border-slate-300/90 py-3.5 mb-5">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-1 h-8 rounded-full bg-[#0F1B3D]"></div>
-                <div>
-                  <h2 class="text-base font-semibold text-[#1C2233]">Rekaman Telemetri Terkini</h2>
-                  <p class="text-xs text-slate-500">6 paket terbaru yang tersimpan di PostgreSQL</p>
-                </div>
-              </div>
-              <button type="button" onclick="switchView('table')"
-                      class="px-4 py-2 rounded-xl bg-[#0F1B3D] hover:bg-[#1B2F63] text-white text-xs font-semibold transition self-start sm:self-auto">
-                Buka Tabel &amp; Filter PostgreSQL &rarr;
-              </button>
-            </div>
-          </div>
-
-          <!-- TABEL MINI 6 BARIS TERBARU DI DASHBOARD -->
-          <div class="ui-card overflow-hidden">
-            <div class="overflow-x-auto">
-              <table class="w-full text-xs text-left border-collapse">
-                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                  <tr>
-                    <th class="px-4 py-3">Waktu (WIB)</th>
-                    <th class="px-4 py-3">Seq #</th>
-                    <th class="px-4 py-3">Node</th>
-                    <th class="px-4 py-3 text-right">Level Air (cm)</th>
-                    <th class="px-4 py-3 text-right">Amonia (ppm)</th>
-                    <th class="px-4 py-3 text-right">H₂S (ppm)</th>
-                    <th class="px-4 py-3 text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody id="dash-recent-body" class="divide-y divide-slate-100 text-slate-700">
-                  <tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Memuat data dari PostgreSQL...</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- =============================================================== -->
-        <!-- VIEW 2: DATA TELEMETRI POSTGRESQL (FILTER KOLOM + SORT + EXPORT)-->
-        <!-- =============================================================== -->
-        <section id="view-table" class="hidden flex-1 overflow-y-auto p-4 sm:p-5 lg:p-6 custom-scroll" style="background-color: #F7F5EF;">
-
-          <!-- Header Halaman Tabel -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
-            <div class="flex items-start gap-3.5">
-              <div class="h-12 w-12 rounded-xl bg-[#0F1B3D] p-2 flex items-center justify-center shadow-sm shrink-0 border border-[#FFD400]/40">
-                <img src="/assets/brand/makara_big.png" alt="Makara UI" class="h-full w-full object-contain" />
-              </div>
-              <div>
-                <h1 class="text-xl sm:text-2xl font-semibold text-[#0F1B3D] tracking-tight">
-                  Data Telemetri &amp; Audit PostgreSQL
-                </h1>
-                <p class="text-xs text-slate-500 mt-0.5">
-                  Filter langsung ke tabel <code class="font-mono text-[#0F1B3D] bg-white px-1.5 py-0.5 rounded border border-slate-200">telemetry_records</code> via REST API <code class="font-mono">/api/v1/telemetry/records</code>
-                </p>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2 flex-wrap">
-              <button type="button" onclick="fetchTableRecords()"
-                      class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-xs font-semibold text-[#0F1B3D] transition">
-                Refresh Data
-              </button>
-              <button type="button" onclick="exportFilteredCSV()"
-                      class="px-3.5 py-2 rounded-xl bg-[#0F1B3D] hover:bg-[#1A2D5E] text-white text-xs font-semibold border-b-2 border-[#FFD400] transition">
-                Export CSV
-              </button>
-            </div>
-          </div>
-
-          <!-- KPI Strip Ringkasan Query PostgreSQL -->
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
-            <div class="ui-card px-4 py-3.5">
-              <span class="text-[11px] font-medium text-slate-500">Total Baris Terfilter</span>
-              <div id="tbl-kpi-total" class="text-2xl font-bold text-[#0F1B3D] mt-1">0</div>
-            </div>
-            <div class="ui-card px-4 py-3.5">
-              <span class="text-[11px] font-medium text-slate-500">Kejadian SOS Aktif</span>
-              <div id="tbl-kpi-sos" class="text-2xl font-bold text-[#C0392B] mt-1">0</div>
-            </div>
-            <div class="ui-card px-4 py-3.5">
-              <span class="text-[11px] font-medium text-slate-500">Puncak Level Air</span>
-              <div id="tbl-kpi-water" class="text-2xl font-bold text-[#0F1B3D] mt-1">—</div>
-            </div>
-            <div class="ui-card px-4 py-3.5">
-              <span class="text-[11px] font-medium text-slate-500">Puncak NH₃ / H₂S</span>
-              <div id="tbl-kpi-gas" class="text-2xl font-bold text-[#B8791A] mt-1">—</div>
-            </div>
-          </div>
-
-          <!-- FILTER TOOLBAR (Gaya EventFilterToolbar sinergi1-dopfma) -->
-          <div class="ui-card p-4 mb-5 space-y-3.5">
-            <!-- Baris Filter Utama -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-              <div>
-                <label for="f-node" class="block text-[11px] font-semibold text-slate-500 mb-1">Node Sanitasi</label>
-                <select id="f-node" onchange="applyFilters()" class="ui-select w-full">
-                  <option value="ALL">Semua Node</option>
-                  <option value="WC_01">WC_01</option>
-                </select>
-              </div>
-
-              <div>
-                <label for="f-status" class="block text-[11px] font-semibold text-slate-500 mb-1">Status Sensor</label>
-                <select id="f-status" onchange="applyFilters()" class="ui-select w-full">
-                  <option value="all">Semua Status</option>
-                  <option value="normal">Normal</option>
-                  <option value="warning">Warning</option>
-                  <option value="critical">Critical / Bahaya</option>
-                  <option value="nodata">Tanpa Pembacaan (-1)</option>
-                </select>
-              </div>
-
-              <div>
-                <label for="f-sos" class="block text-[11px] font-semibold text-slate-500 mb-1">Filter SOS</label>
-                <select id="f-sos" onchange="applyFilters()" class="ui-select w-full">
-                  <option value="all">Semua</option>
-                  <option value="true">SOS Aktif Saja</option>
-                  <option value="false">Normal (Non-SOS)</option>
-                </select>
-              </div>
-
-              <div class="sm:col-span-2">
-                <label for="f-search" class="block text-[11px] font-semibold text-slate-500 mb-1">Cari Nomor Urut (Seq #) / Node</label>
-                <input id="f-search" type="text" placeholder="Ketik angka Seq (misal 52) atau WC_01..."
-                       oninput="debouncedApplyFilters()" class="ui-form-input w-full" />
-              </div>
-            </div>
-
-            <!-- Baris Filter Kolom Numerik, Rentang Tanggal & Toggle Kolom -->
-            <div class="pt-3 border-t border-slate-100 flex flex-wrap items-end gap-3">
-              <!-- Segmented Date Preset -->
-              <div>
-                <span class="block text-[11px] font-semibold text-slate-500 mb-1">Rentang Waktu</span>
-                <div class="ui-segments" role="group">
-                  <button type="button" data-preset="today" onclick="setDatePreset('today')" class="ui-segment">Hari Ini</button>
-                  <button type="button" data-preset="7d" onclick="setDatePreset('7d')" class="ui-segment">7 Hari</button>
-                  <button type="button" data-preset="30d" onclick="setDatePreset('30d')" class="ui-segment">30 Hari</button>
-                  <button type="button" data-preset="all" onclick="setDatePreset('all')" class="ui-segment active">Semua</button>
-                </div>
-              </div>
-
-              <!-- Filter Tanggal Kustom -->
-              <div class="w-36">
-                <label for="f-from" class="block text-[11px] font-semibold text-slate-500 mb-1">Dari Tanggal</label>
-                <input id="f-from" type="date" onchange="onCustomDateChange()" class="ui-form-input w-full" />
-              </div>
-              <div class="w-36">
-                <label for="f-to" class="block text-[11px] font-semibold text-slate-500 mb-1">Sampai Tanggal</label>
-                <input id="f-to" type="date" onchange="onCustomDateChange()" class="ui-form-input w-full" />
-              </div>
-
-              <!-- Filter Kolom Sensor -->
-              <div class="w-28">
-                <label for="f-min-water" class="block text-[11px] font-semibold text-slate-500 mb-1">Min Air (cm)</label>
-                <input id="f-min-water" type="number" step="0.5" placeholder="0" oninput="debouncedApplyFilters()" class="ui-form-input w-full" />
-              </div>
-              <div class="w-28">
-                <label for="f-min-nh3" class="block text-[11px] font-semibold text-slate-500 mb-1">Min NH₃</label>
-                <input id="f-min-nh3" type="number" step="0.5" placeholder="0" oninput="debouncedApplyFilters()" class="ui-form-input w-full" />
-              </div>
-              <div class="w-28">
-                <label for="f-min-h2s" class="block text-[11px] font-semibold text-slate-500 mb-1">Min H₂S</label>
-                <input id="f-min-h2s" type="number" step="0.5" placeholder="0" oninput="debouncedApplyFilters()" class="ui-form-input w-full" />
-              </div>
-
-              <!-- Pemilih Kolom (Column Visibility) + Reset -->
-              <div class="flex items-center gap-2 ml-auto relative">
-                <button type="button" id="btn-col-toggle" onclick="toggleColumnMenu()"
-                        class="h-10 px-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-[#0F1B3D] transition flex items-center gap-1.5">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                  </svg>
-                  <span>Kolom</span>
-                </button>
-                <button type="button" onclick="resetTableFilters()"
-                        class="h-10 px-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-600 transition">
-                  Reset
-                </button>
-
-                <!-- Popover Pilih Kolom -->
-                <div id="col-menu" class="hidden absolute right-0 top-12 z-50 w-56 bg-white border border-slate-200 rounded-xl shadow-xl p-3">
-                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Tampilkan Kolom</div>
-                  <div id="col-checkboxes" class="space-y-1.5 text-xs text-slate-700"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- DATA TABLE POSTGRESQL -->
-          <div class="ui-card overflow-hidden flex flex-col">
-            <div class="overflow-x-auto custom-scroll">
-              <table class="w-full text-xs text-left border-collapse min-w-[780px]">
-                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                  <tr>
-                    <th data-col="received_at" class="sortable px-4 py-3" onclick="toggleSort('received_at')">
-                      Waktu (WIB) <span class="sort-ind text-[#0F1B3D]" data-sort="received_at">&#9660;</span>
-                    </th>
-                    <th data-col="sequence_no" class="sortable px-4 py-3" onclick="toggleSort('sequence_no')">
-                      Seq # <span class="sort-ind text-slate-300" data-sort="sequence_no">&#8597;</span>
-                    </th>
-                    <th data-col="node_code" class="sortable px-4 py-3" onclick="toggleSort('node_code')">
-                      Node <span class="sort-ind text-slate-300" data-sort="node_code">&#8597;</span>
-                    </th>
-                    <th data-col="water_level_cm" class="sortable px-4 py-3 text-right" onclick="toggleSort('water_level_cm')">
-                      Level Air (cm) <span class="sort-ind text-slate-300" data-sort="water_level_cm">&#8597;</span>
-                    </th>
-                    <th data-col="ammonia_ppm" class="sortable px-4 py-3 text-right" onclick="toggleSort('ammonia_ppm')">
-                      Amonia NH₃ (ppm) <span class="sort-ind text-slate-300" data-sort="ammonia_ppm">&#8597;</span>
-                    </th>
-                    <th data-col="h2s_ppm" class="sortable px-4 py-3 text-right" onclick="toggleSort('h2s_ppm')">
-                      H₂S (ppm) <span class="sort-ind text-slate-300" data-sort="h2s_ppm">&#8597;</span>
-                    </th>
-                    <th data-col="battery_voltage" class="sortable px-4 py-3 text-right" onclick="toggleSort('battery_voltage')">
-                      Baterai / SCC <span class="sort-ind text-slate-300" data-sort="battery_voltage">&#8597;</span>
-                    </th>
-                    <th data-col="status" class="px-4 py-3 text-center">Status</th>
-                    <th data-col="sos_triggered" class="sortable px-4 py-3 text-center" onclick="toggleSort('sos_triggered')">
-                      SOS <span class="sort-ind text-slate-300" data-sort="sos_triggered">&#8597;</span>
-                    </th>
-                    <th data-col="action" class="px-4 py-3 text-center">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody id="pg-table-body" class="divide-y divide-slate-200/80 text-slate-700 font-medium">
-                  <tr><td colspan="10" class="px-4 py-12 text-center text-slate-400">Memuat data dari PostgreSQL...</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- Footer Paginasi -->
-            <div class="px-4 py-3 bg-slate-50/70 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-              <div id="pg-pagination-info" class="font-medium">Menampilkan 0 data</div>
-              <div class="flex items-center gap-3">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-slate-500">Baris:</span>
-                  <select id="f-page-size" onchange="onPageSizeChange()" class="h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0F1B3D]">
-                    <option value="10">10</option>
-                    <option value="25" selected>25</option>
-                    <option value="50">50</option>
-                    <option value="100">100</option>
+              <div class="header-controls">
+                <div class="node-picker-box">
+                  <label for="dash-node-select">Unit Node:</label>
+                  <select id="dash-node-select" onchange="onDashboardNodeChange()">
+                    <option value="WC_01">WC_01 — Bilik Sanitasi 1</option>
                   </select>
                 </div>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" id="btn-prev-page" onclick="changePage(-1)"
-                          class="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-[#0F1B3D] disabled:opacity-40 disabled:cursor-not-allowed">
-                    Sebelumnya
-                  </button>
-                  <span id="pg-page-indicator" class="px-2 font-mono font-semibold text-[#0F1B3D]">1 / 1</span>
-                  <button type="button" id="btn-next-page" onclick="changePage(1)"
-                          class="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-[#0F1B3D] disabled:opacity-40 disabled:cursor-not-allowed">
-                    Berikutnya
-                  </button>
+
+                <div class="sync-card">
+                  <span class="dot dot-ok pulse-dot"></span>
+                  <div class="sync-meta">
+                    <span class="sync-label">Sinkronisasi Terakhir</span>
+                    <span id="last-update" class="sync-time">Menunggu data...</span>
+                  </div>
+                </div>
+
+                <button type="button" class="btn btn-white" onclick="refreshDashboardHistory()" title="Muat Ulang Data">
+                  Muat Ulang
+                </button>
+              </div>
+            </div>
+
+            <!-- 4 KARTU KPI UTAMA -->
+            <div class="kpi-grid-4">
+              <!-- KPI 1: Level Tangki Septik -->
+              <div class="ui-card kpi-card">
+                <div>
+                  <div class="kpi-top">
+                    <span class="kpi-label">Ketinggian Tangki Septik</span>
+                    <span class="badge badge-info">JSN-SR04T</span>
+                  </div>
+                  <div class="kpi-val-row">
+                    <span id="val-water" class="kpi-value">--</span>
+                    <span id="unit-water" class="kpi-unit">cm</span>
+                  </div>
+                </div>
+                <div class="kpi-foot">
+                  <div class="kpi-foot-row">
+                    <span>Kapasitas (Maks 13,5 cm)</span>
+                    <strong id="txt-water-pct" class="mono">0%</strong>
+                  </div>
+                  <div class="progress-track">
+                    <div id="bar-water" class="progress-fill" style="width:0%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- KPI 2: Amonia (NH3) -->
+              <div class="ui-card kpi-card">
+                <div>
+                  <div class="kpi-top">
+                    <span class="kpi-label">Konsentrasi Amonia (NH&#8323;)</span>
+                    <span id="badge-nh3" class="badge badge-muted">MENUNGGU</span>
+                  </div>
+                  <div class="kpi-val-row">
+                    <span id="val-nh3" class="kpi-value">--</span>
+                    <span id="unit-nh3" class="kpi-unit">ppm</span>
+                  </div>
+                </div>
+                <div class="kpi-foot">
+                  <div class="kpi-foot-row">
+                    <span>Sensor MQ-137</span>
+                    <span>Ambang: <strong>15 / 25 ppm</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- KPI 3: Hidrogen Sulfida (H2S) -->
+              <div class="ui-card kpi-card">
+                <div>
+                  <div class="kpi-top">
+                    <span class="kpi-label">Hidrogen Sulfida (H&#8322;S)</span>
+                    <span id="badge-h2s" class="badge badge-muted">MENUNGGU</span>
+                  </div>
+                  <div class="kpi-val-row">
+                    <span id="val-h2s" class="kpi-value">--</span>
+                    <span id="unit-h2s" class="kpi-unit">ppm</span>
+                  </div>
+                </div>
+                <div class="kpi-foot">
+                  <div class="kpi-foot-row">
+                    <span>Sensor MQ-136</span>
+                    <span>Ambang: <strong>2 / 5 ppm</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- KPI 4: Status SOS & Paket -->
+              <div class="ui-card kpi-card">
+                <div>
+                  <div class="kpi-top">
+                    <span class="kpi-label">Status Darurat SOS</span>
+                    <span id="badge-sos" class="badge badge-ok">AMAN</span>
+                  </div>
+                  <div class="kpi-val-row">
+                    <span id="val-seq" class="kpi-value mono">#0</span>
+                    <span class="kpi-unit">Seq Paket</span>
+                  </div>
+                </div>
+                <div class="kpi-foot">
+                  <div class="kpi-foot-row">
+                    <span>Tombol Fisik GPIO 27</span>
+                    <strong>Respons 100 ms</strong>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- Footer Akademik -->
-          <footer class="mt-6 pt-4 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500">
-            <div>&copy; 2026 <strong>Universitas Indonesia</strong> &bull; Departemen Teknik Elektro FTUI &bull; Capstone Desain Proyek 2 (Kelompok 4)</div>
-            <div>Pembimbing: <strong>Prof. Dr. Muhammad Suryanegara, S.T., M.Sc.</strong></div>
-          </footer>
-        </section>
+            <!-- SEPARATOR SEKSI GRAFIK & KONTROL -->
+            <div class="section-sep">
+              <div class="section-sep-left">
+                <span class="accent-bar live"></span>
+                <div>
+                  <h2>Telemetri Real-Time &amp; Kontrol Aktuator</h2>
+                  <p>Grafik Canvas 2D lokal (tanpa CDN) dengan tooltip interaktif serta kendali katup ventilasi servo MG996R.</p>
+                </div>
+              </div>
+              <button type="button" class="btn btn-navy" onclick="switchView('table')">
+                Buka Tabel PostgreSQL &rarr;
+              </button>
+            </div>
 
-      </main>
-    </div>
-  </div>
+            <!-- GRID UTAMA: 2/3 GRAFIK + 1/3 AKTUATOR & SPEC -->
+            <div class="dash-main-grid">
+              <div class="charts-grid-2">
+                <!-- Grafik 1: Gas Beracun -->
+                <div class="ui-card chart-card">
+                  <div class="chart-head">
+                    <div>
+                      <h3>Tren Gas Beracun (ppm)</h3>
+                      <p>25 pembacaan terakhir NH&#8323; &amp; H&#8322;S</p>
+                    </div>
+                    <div class="chart-legend">
+                      <span class="legend-item">
+                        <span class="legend-swatch" style="background:#B8791A"></span>NH&#8323;
+                      </span>
+                      <span class="legend-item">
+                        <span class="legend-swatch" style="background:#C0392B"></span>H&#8322;S
+                      </span>
+                    </div>
+                  </div>
+                  <div class="chart-box">
+                    <canvas id="gasChart"></canvas>
+                    <div id="gasTooltip" class="chart-tooltip hidden"></div>
+                  </div>
+                </div>
 
-  <!-- MODAL DETAIL FORENSIK REKAMAN POSTGRESQL -->
-  <div id="detail-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs">
-    <div class="bg-white w-full max-w-lg rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
-      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-white">
-        <div class="flex items-center gap-2.5">
-          <img src="/assets/brand/makara_big.png" alt="UI" class="h-6 w-6 object-contain" />
-          <h3 class="text-base font-semibold text-[#0F1B3D]">Detail Rekaman PostgreSQL</h3>
-        </div>
-        <button type="button" onclick="closeDetailModal()" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold">&times;</button>
-      </div>
-      <div id="detail-modal-body" class="p-5 overflow-y-auto custom-scroll space-y-4 text-xs"></div>
-      <div class="px-5 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
-        <button type="button" onclick="closeDetailModal()"
-                class="px-4 py-2 rounded-xl bg-[#0F1B3D] text-white text-xs font-semibold hover:bg-[#1A2D5E] transition">
-          Tutup
-        </button>
-      </div>
-    </div>
-  </div>
+                <!-- Grafik 2: Level Tangki Air -->
+                <div class="ui-card chart-card">
+                  <div class="chart-head">
+                    <div>
+                      <h3>Tren Ketinggian Tangki (cm)</h3>
+                      <p>Kapasitas tinggi tangki uji 13,5 cm</p>
+                    </div>
+                    <div class="chart-legend">
+                      <span class="legend-item">
+                        <span class="legend-swatch" style="background:#0F1B3D"></span>Level Air
+                      </span>
+                    </div>
+                  </div>
+                  <div class="chart-box">
+                    <canvas id="waterChart"></canvas>
+                    <div id="waterTooltip" class="chart-tooltip hidden"></div>
+                  </div>
+                </div>
+              </div>
 
-  <script>
-    // =========================================================================
-    // STATE GLOBAL
-    // =========================================================================
-    const TANK_MAX_CM = 13.5;
-    const MAX_CHART_POINTS = 25;
-    let activeView = 'dashboard';
-    let targetNode = 'WC_01';
-    let sidebarPinned = false;
-    let sidebarHovered = false;
-    let ws = null;
-    let reconnectTimer = null;
-    let filterDebounce = null;
-    let latestTableItems = [];
+              <!-- Panel Kanan: Kontrol Aktuator & Spesifikasi Node -->
+              <div class="side-stack">
+                <div class="ui-card panel-card">
+                  <div class="panel-head">
+                    <div>
+                      <h3>Kontrol Aktuator Servo</h3>
+                      <p>Perintah downlink LoRa ke Servo (GPIO 26)</p>
+                    </div>
+                    <span class="badge badge-muted">DOWNLINK</span>
+                  </div>
 
-    const tableState = {
-      node_code: 'ALL',
-      status: 'all',
-      sos: 'all',
-      date_preset: 'all',
-      from: '',
-      to: '',
-      search: '',
-      min_water: '',
-      min_nh3: '',
-      min_h2s: '',
-      sort_by: 'received_at',
-      sort_dir: 'desc',
-      page: 1,
-      page_size: 25,
-      total: 0,
-    };
+                  <div class="act-grid-2">
+                    <button type="button" class="act-btn act-btn-primary" onclick="sendCommand('CLOSE_VALVE', 90, false)">
+                      <span class="act-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                      </span>
+                      <span class="act-meta">
+                        <span class="act-title">Kunci / Tutup</span>
+                        <span class="act-sub">CMD 1 &bull; 90&deg;</span>
+                      </span>
+                    </button>
 
-    const COLUMNS = [
-      { key: 'received_at',     label: 'Waktu (WIB)',     visible: true },
-      { key: 'sequence_no',     label: 'Seq #',           visible: true },
-      { key: 'node_code',       label: 'Node',            visible: true },
-      { key: 'water_level_cm',  label: 'Level Air (cm)',  visible: true },
-      { key: 'ammonia_ppm',     label: 'Amonia NH₃',      visible: true },
-      { key: 'h2s_ppm',         label: 'H₂S',             visible: true },
-      { key: 'battery_voltage', label: 'Baterai / SCC',   visible: true },
-      { key: 'status',          label: 'Status',          visible: true },
-      { key: 'sos_triggered',   label: 'SOS',             visible: true },
-      { key: 'action',          label: 'Aksi',            visible: true },
-    ];
+                    <button type="button" class="act-btn act-btn-outline" onclick="sendCommand('OPEN_VALVE', 0, false)">
+                      <span class="act-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                          <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+                        </svg>
+                      </span>
+                      <span class="act-meta">
+                        <span class="act-title">Buka Kunci</span>
+                        <span class="act-sub">CMD 2 &bull; 0&deg;</span>
+                      </span>
+                    </button>
+                  </div>
 
-    // =========================================================================
-    // SIDEBAR & VIEW SWITCHER
-    // =========================================================================
-    function renderSidebarState() {
-      const sb = document.getElementById('app-sidebar');
-      const icon = document.getElementById('sidebar-pin-icon');
-      const open = sidebarPinned || sidebarHovered;
-      sb.classList.toggle('is-open', open);
-      if (icon) icon.style.transform = sidebarPinned ? 'rotate(180deg)' : 'rotate(0deg)';
-    }
-    function setSidebarHover(val) {
-      sidebarHovered = val;
-      renderSidebarState();
-    }
-    function toggleSidebarPin() {
-      sidebarPinned = !sidebarPinned;
-      renderSidebarState();
-    }
+                  <div style="margin-top:10px">
+                    <button type="button" class="act-btn act-btn-soft" onclick="sendCommand('FLUSH_TANK', 90, false)">
+                      <span class="act-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <polyline points="23 4 23 10 17 10"></polyline>
+                          <polyline points="1 20 1 14 7 14"></polyline>
+                          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                        </svg>
+                      </span>
+                      <span class="act-meta">
+                        <span class="act-title">Siklus Siram / Flush Katup</span>
+                        <span class="act-sub">CMD 3 &bull; 90&deg; &rarr; 2,5 dtk &rarr; 0&deg;</span>
+                      </span>
+                    </button>
+                  </div>
 
-    function switchView(view) {
-      activeView = view;
-      const vDash = document.getElementById('view-dashboard');
-      const vTable = document.getElementById('view-table');
-      const nDash = document.getElementById('nav-dashboard');
-      const nTable = document.getElementById('nav-table');
-      const title = document.getElementById('topbar-title');
+                  <div class="act-angle-box">
+                    <div class="act-angle-head">
+                      <span>Sudut Presisi Servo (CMD 4)</span>
+                      <span id="servo-angle-readout" class="act-angle-val">90&deg;</span>
+                    </div>
+                    <div class="act-angle-row">
+                      <input id="servo-angle-slider" type="range" min="0" max="180" step="5" value="90" class="act-slider" oninput="onAngleSliderChange(this.value)" />
+                      <button type="button" class="btn btn-navy btn-sm" onclick="sendDirectAngle()">Kirim</button>
+                    </div>
+                  </div>
 
-      if (view === 'dashboard') {
-        vDash.classList.remove('hidden');
-        vTable.classList.add('hidden');
-        nDash.className = 'sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-white font-semibold bg-white/[0.11] border-l-[3px] border-[#FFD400]';
-        nTable.className = 'sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-slate-300 hover:text-white hover:bg-white/[0.06] border-l-[3px] border-transparent';
-        title.innerText = 'Dashboard Monitoring';
-      } else {
-        vDash.classList.add('hidden');
-        vTable.classList.remove('hidden');
-        nTable.className = 'sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-white font-semibold bg-white/[0.11] border-l-[3px] border-[#FFD400]';
-        nDash.className = 'sidebar-nav-btn flex items-center px-6 py-2.5 text-left transition-colors relative text-slate-300 hover:text-white hover:bg-white/[0.06] border-l-[3px] border-transparent';
-        title.innerText = 'Data Telemetri (PostgreSQL)';
-        fetchTableRecords();
-      }
-    }
+                  <div class="act-flow-note">
+                    <span class="dot dot-ok"></span>
+                    <span>Alur: Dashboard &rarr; MQTT &rarr; Gateway &rarr; LoRa RX Window</span>
+                  </div>
 
-    // =========================================================================
-    // FORMATTERS & STATUS CLASSIFIER
-    // =========================================================================
-    function formatWIB(isoStr) {
-      if (!isoStr) return '—';
-      const d = new Date(isoStr);
-      if (isNaN(d.getTime())) return isoStr;
-      return d.toLocaleString('id-ID', {
-        timeZone: 'Asia/Jakarta',
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-        hour12: false
-      }) + ' WIB';
-    }
+                  <div id="actuator-alert" class="actuator-alert hidden"></div>
+                </div>
 
-    function formatShortTime(isoStr) {
-      const d = isoStr ? new Date(isoStr) : new Date();
-      return d.toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false });
-    }
+                <div class="ui-card panel-card">
+                  <h4 class="spec-title">Ringkasan Arsitektur Sistem</h4>
+                  <dl class="spec-list">
+                    <div class="spec-row"><dt>Link Radio</dt><dd>LoRa Ra-02 433 MHz</dd></div>
+                    <div class="spec-row"><dt>Timestamp</dt><dd>RTC DS3231 (Gateway)</dd></div>
+                    <div class="spec-row"><dt>Basis Data</dt><dd>PostgreSQL 17 (esos_db)</dd></div>
+                    <div class="spec-row"><dt>Pin Servo / SOS</dt><dd>GPIO 26 / GPIO 27</dd></div>
+                    <div class="spec-row"><dt>Catu Daya</dt><dd>Aki 12V (LCD SCC)</dd></div>
+                  </dl>
+                </div>
+              </div>
+            </div>
 
-    function classifyRecord(rec) {
-      const sos = rec.sos_triggered === true || rec.sos_triggered === 1;
-      const w = Number(rec.water_level_cm);
-      const n = Number(rec.ammonia_ppm);
-      const h = Number(rec.h2s_ppm);
-      if (sos || n > 25 || h > 5 || w >= 11) {
-        return { key: 'critical', label: 'CRITICAL', cls: 'bg-[#FBE7E4] text-[#C0392B] border-red-200' };
-      }
-      if (n > 15 || h > 2 || w >= 8) {
-        return { key: 'warning', label: 'WARNING', cls: 'bg-[#FDF1DD] text-[#B8791A] border-amber-200' };
-      }
-      if (w < 0 && n < 0 && h < 0) {
-        return { key: 'nodata', label: 'NO SENSOR', cls: 'bg-slate-100 text-slate-500 border-slate-200' };
-      }
-      return { key: 'normal', label: 'NORMAL', cls: 'bg-[#E6F4EC] text-[#1E8E5A] border-emerald-200' };
-    }
-
-    function fmtSensor(val, unit, decimals = 1) {
-      const n = Number(val);
-      if (!isFinite(n) || n < 0) return '<span class="text-slate-400">— (N/A)</span>';
-      return `${n.toFixed(decimals)} <span class="text-slate-400 text-[10px]">${unit}</span>`;
-    }
-
-    // =========================================================================
-    // CHART.JS SETUP
-    // =========================================================================
-    Chart.defaults.color = '#6B7280';
-    Chart.defaults.font.family = 'Inter, ui-sans-serif, system-ui, sans-serif';
-
-    const baseChartOpts = {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 220 },
-      scales: {
-        x: { grid: { color: '#F1F5F9' }, ticks: { maxTicksLimit: 7, font: { size: 10 } } },
-        y: { grid: { color: '#E2E8F0' }, beginAtZero: true, ticks: { font: { size: 10 } } },
-      },
-      plugins: { legend: { display: false } },
-    };
-
-    const gasChart = new Chart(document.getElementById('gasChart').getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: [],
-        datasets: [
-          { label: 'NH₃ (ppm)', data: [], borderColor: '#B8791A', backgroundColor: 'rgba(184,121,26,0.08)', borderWidth: 2, pointRadius: 2.5, fill: true, tension: 0.3, spanGaps: true },
-          { label: 'H₂S (ppm)', data: [], borderColor: '#C0392B', backgroundColor: 'rgba(192,57,43,0.08)', borderWidth: 2, pointRadius: 2.5, fill: true, tension: 0.3, spanGaps: true },
-        ],
-      },
-      options: baseChartOpts,
-    });
-
-    const waterChart = new Chart(document.getElementById('waterChart').getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: [],
-        datasets: [
-          { label: 'Level Air (cm)', data: [], borderColor: '#0F1B3D', backgroundColor: 'rgba(15,27,61,0.09)', borderWidth: 2, pointRadius: 2.5, fill: true, tension: 0.3, spanGaps: true },
-        ],
-      },
-      options: {
-        ...baseChartOpts,
-        scales: {
-          ...baseChartOpts.scales,
-          y: { ...baseChartOpts.scales.y, suggestedMax: TANK_MAX_CM },
-        },
-      },
-    });
-
-    function pushChartPoint(label, water, nh3, h2s) {
-      const wVal = water >= 0 ? water : null;
-      const nVal = nh3 >= 0 ? nh3 : null;
-      const hVal = h2s >= 0 ? h2s : null;
-
-      gasChart.data.labels.push(label);
-      gasChart.data.datasets[0].data.push(nVal);
-      gasChart.data.datasets[1].data.push(hVal);
-      if (gasChart.data.labels.length > MAX_CHART_POINTS) {
-        gasChart.data.labels.shift();
-        gasChart.data.datasets.forEach(ds => ds.data.shift());
-      }
-      gasChart.update();
-
-      waterChart.data.labels.push(label);
-      waterChart.data.datasets[0].data.push(wVal);
-      if (waterChart.data.labels.length > MAX_CHART_POINTS) {
-        waterChart.data.labels.shift();
-        waterChart.data.datasets[0].data.shift();
-      }
-      waterChart.update();
-    }
-
-    // =========================================================================
-    // DASHBOARD DATA LOADING & LIVE UPDATE
-    // =========================================================================
-    function normalizeTelemetry(raw) {
-      return {
-        record_id: raw.record_id || '',
-        node_code: raw.node_code || raw.NodeCode || targetNode,
-        sequence_no: raw.sequence_no ?? raw.SequenceNo ?? 0,
-        water_level_cm: Number(raw.water_level_cm ?? raw.WaterLevelCM ?? -1),
-        ammonia_ppm: Number(raw.ammonia_ppm ?? raw.AmmoniaPPM ?? -1),
-        h2s_ppm: Number(raw.h2s_ppm ?? raw.H2SPPM ?? -1),
-        battery_voltage: Number(raw.battery_voltage ?? raw.BatteryVoltage ?? -1),
-        sos_triggered: Boolean(raw.sos_triggered === 1 || raw.sos_triggered === true || raw.SOSTriggered === true),
-        received_at: raw.received_at || raw.ReceivedAt || new Date().toISOString(),
-      };
-    }
-
-    function updateDashboardKPI(d) {
-      document.getElementById('last-update').innerText = formatWIB(d.received_at);
-      document.getElementById('val-seq').innerText = `#${d.sequence_no}`;
-
-      // Water Level (Maks 13.5 cm)
-      if (d.water_level_cm < 0) {
-        document.getElementById('val-water').innerText = 'N/A';
-        document.getElementById('unit-water').innerText = '(No Echo)';
-        document.getElementById('txt-water-pct').innerText = '—';
-        document.getElementById('bar-water').style.width = '0%';
-      } else {
-        const pct = Math.min(100, Math.max(0, Math.round((d.water_level_cm / TANK_MAX_CM) * 100)));
-        document.getElementById('val-water').innerText = d.water_level_cm.toFixed(1);
-        document.getElementById('unit-water').innerText = 'cm';
-        document.getElementById('txt-water-pct').innerText = `${pct}%`;
-        const bar = document.getElementById('bar-water');
-        bar.style.width = `${pct}%`;
-        bar.className = pct >= 80
-          ? 'bg-[#C0392B] h-2 rounded-full transition-all duration-500'
-          : pct >= 60
-          ? 'bg-[#B8791A] h-2 rounded-full transition-all duration-500'
-          : 'bg-[#0F1B3D] h-2 rounded-full transition-all duration-500';
-      }
-
-      // NH3
-      const bNh3 = document.getElementById('badge-nh3');
-      if (d.ammonia_ppm < 0) {
-        document.getElementById('val-nh3').innerText = 'N/A';
-        document.getElementById('unit-nh3').innerText = '(Belum Kalibrasi)';
-        bNh3.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200';
-        bNh3.innerText = 'NO DATA';
-      } else {
-        document.getElementById('val-nh3').innerText = d.ammonia_ppm.toFixed(2);
-        document.getElementById('unit-nh3').innerText = 'ppm';
-        if (d.ammonia_ppm > 25) {
-          bNh3.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FBE7E4] text-[#C0392B] border border-red-200';
-          bNh3.innerText = 'CRITICAL';
-        } else if (d.ammonia_ppm > 15) {
-          bNh3.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FDF1DD] text-[#B8791A] border border-amber-200';
-          bNh3.innerText = 'WARNING';
-        } else {
-          bNh3.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#E6F4EC] text-[#1E8E5A] border border-emerald-200';
-          bNh3.innerText = 'NORMAL';
-        }
-      }
-
-      // H2S
-      const bH2s = document.getElementById('badge-h2s');
-      if (d.h2s_ppm < 0) {
-        document.getElementById('val-h2s').innerText = 'N/A';
-        document.getElementById('unit-h2s').innerText = '(Belum Kalibrasi)';
-        bH2s.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200';
-        bH2s.innerText = 'NO DATA';
-      } else {
-        document.getElementById('val-h2s').innerText = d.h2s_ppm.toFixed(2);
-        document.getElementById('unit-h2s').innerText = 'ppm';
-        if (d.h2s_ppm > 5) {
-          bH2s.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FBE7E4] text-[#C0392B] border border-red-200';
-          bH2s.innerText = 'CRITICAL';
-        } else if (d.h2s_ppm > 2) {
-          bH2s.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FDF1DD] text-[#B8791A] border border-amber-200';
-          bH2s.innerText = 'WARNING';
-        } else {
-          bH2s.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#E6F4EC] text-[#1E8E5A] border border-emerald-200';
-          bH2s.innerText = 'NORMAL';
-        }
-      }
-
-      // Battery / SCC & SOS
-      document.getElementById('val-batt-label').innerText =
-        d.battery_voltage < 0 ? 'Display LCD SCC' : `${d.battery_voltage.toFixed(2)} V`;
-
-      const bSos = document.getElementById('badge-sos');
-      if (d.sos_triggered) {
-        bSos.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FBE7E4] text-[#C0392B] border border-red-200';
-        bSos.innerText = 'SOS AKTIF';
-        showEmergency(`PERINGATAN DARURAT: Tombol SOS pada ${d.node_code} aktif (Seq #${d.sequence_no})!`);
-      } else {
-        bSos.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#E6F4EC] text-[#1E8E5A] border border-emerald-200';
-        bSos.innerText = 'AMAN';
-      }
-    }
-
-    function renderDashRecentRows(items) {
-      const tbody = document.getElementById('dash-recent-body');
-      if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Belum ada data telemetri tersimpan di PostgreSQL.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = items.slice(0, 6).map(d => {
-        const st = classifyRecord(d);
-        return `
-          <tr class="hover:bg-slate-50/80 transition-colors">
-            <td class="px-4 py-2.5 font-mono text-slate-700">${formatWIB(d.received_at)}</td>
-            <td class="px-4 py-2.5 font-mono text-slate-500">#${d.sequence_no}</td>
-            <td class="px-4 py-2.5 font-semibold text-[#0F1B3D]">${d.node_code}</td>
-            <td class="px-4 py-2.5 text-right font-semibold">${fmtSensor(d.water_level_cm, 'cm', 1)}</td>
-            <td class="px-4 py-2.5 text-right font-semibold">${fmtSensor(d.ammonia_ppm, 'ppm', 2)}</td>
-            <td class="px-4 py-2.5 text-right font-semibold">${fmtSensor(d.h2s_ppm, 'ppm', 2)}</td>
-            <td class="px-4 py-2.5 text-center">
-              <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border ${st.cls}">${st.label}</span>
-            </td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    let dashRecentCache = [];
-
-    async function loadNodes() {
-      try {
-        const res = await fetch('/api/v1/nodes');
-        if (!res.ok) return;
-        const json = await res.json();
-        const nodes = json.data || [];
-        if (nodes.length === 0) return;
-
-        const dashSel = document.getElementById('dash-node-select');
-        const filterSel = document.getElementById('f-node');
-        dashSel.innerHTML = nodes.map(n => `<option value="${n.node_code}">${n.node_code} — ${n.node_label}</option>`).join('');
-        filterSel.innerHTML = '<option value="ALL">Semua Node</option>' +
-          nodes.map(n => `<option value="${n.node_code}">${n.node_code} — ${n.node_label}</option>`).join('');
-      } catch (e) {
-        console.warn('Gagal memuat daftar node:', e);
-      }
-    }
-
-    async function refreshDashboardHistory() {
-      try {
-        const res = await fetch(`/api/v1/telemetry/history?node_code=${encodeURIComponent(targetNode)}&limit=${MAX_CHART_POINTS}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        const items = (json.data || []).map(normalizeTelemetry);
-
-        // Reset charts
-        gasChart.data.labels = [];
-        gasChart.data.datasets[0].data = [];
-        gasChart.data.datasets[1].data = [];
-        waterChart.data.labels = [];
-        waterChart.data.datasets[0].data = [];
-
-        items.forEach(d => {
-          const lbl = formatShortTime(d.received_at);
-          gasChart.data.labels.push(lbl);
-          gasChart.data.datasets[0].data.push(d.ammonia_ppm >= 0 ? d.ammonia_ppm : null);
-          gasChart.data.datasets[1].data.push(d.h2s_ppm >= 0 ? d.h2s_ppm : null);
-          waterChart.data.labels.push(lbl);
-          waterChart.data.datasets[0].data.push(d.water_level_cm >= 0 ? d.water_level_cm : null);
-        });
-        gasChart.update();
-        waterChart.update();
-
-        dashRecentCache = [...items].reverse();
-        renderDashRecentRows(dashRecentCache);
-        if (items.length > 0) {
-          updateDashboardKPI(items[items.length - 1]);
-        }
-      } catch (e) {
-        console.warn('Gagal memuat riwayat dashboard:', e);
-      }
-    }
-
-    function onDashboardNodeChange() {
-      targetNode = document.getElementById('dash-node-select').value;
-      refreshDashboardHistory();
-    }
-
-    // =========================================================================
-    // DATA TABLE POSTGRESQL (API FILTERING, SORTING, PAGINATION, COLUMNS, CSV)
-    // =========================================================================
-    function initColumnMenu() {
-      const box = document.getElementById('col-checkboxes');
-      box.innerHTML = COLUMNS.map((c, idx) => `
-        <label class="flex items-center gap-2 cursor-pointer py-1 px-1.5 rounded hover:bg-slate-50">
-          <input type="checkbox" ${c.visible ? 'checked' : ''} onchange="toggleColumn(${idx}, this.checked)"
-                 class="rounded border-slate-300 text-[#0F1B3D]" />
-          <span class="font-medium">${c.label}</span>
-        </label>
-      `).join('');
-    }
-
-    function toggleColumnMenu() {
-      document.getElementById('col-menu').classList.toggle('hidden');
-    }
-
-    document.addEventListener('click', (e) => {
-      const menu = document.getElementById('col-menu');
-      const btn = document.getElementById('btn-col-toggle');
-      if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target) && !btn.contains(e.target)) {
-        menu.classList.add('hidden');
-      }
-    });
-
-    function toggleColumn(idx, visible) {
-      COLUMNS[idx].visible = visible;
-      applyColumnVisibility();
-    }
-
-    function applyColumnVisibility() {
-      COLUMNS.forEach(c => {
-        document.querySelectorAll(`[data-col="${c.key}"]`).forEach(el => {
-          el.style.display = c.visible ? '' : 'none';
-        });
-      });
-    }
-
-    function setDatePreset(preset) {
-      tableState.date_preset = preset;
-      tableState.from = '';
-      tableState.to = '';
-      document.getElementById('f-from').value = '';
-      document.getElementById('f-to').value = '';
-      document.querySelectorAll('.ui-segment').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.preset === preset);
-      });
-      applyFilters();
-    }
-
-    function onCustomDateChange() {
-      tableState.date_preset = 'custom';
-      document.querySelectorAll('.ui-segment').forEach(btn => btn.classList.remove('active'));
-      applyFilters();
-    }
-
-    function debouncedApplyFilters() {
-      clearTimeout(filterDebounce);
-      filterDebounce = setTimeout(applyFilters, 300);
-    }
-
-    function applyFilters() {
-      tableState.node_code = document.getElementById('f-node').value;
-      tableState.status = document.getElementById('f-status').value;
-      tableState.sos = document.getElementById('f-sos').value;
-      tableState.search = document.getElementById('f-search').value.trim();
-      tableState.from = document.getElementById('f-from').value;
-      tableState.to = document.getElementById('f-to').value;
-      tableState.min_water = document.getElementById('f-min-water').value.trim();
-      tableState.min_nh3 = document.getElementById('f-min-nh3').value.trim();
-      tableState.min_h2s = document.getElementById('f-min-h2s').value.trim();
-      tableState.page = 1;
-      fetchTableRecords();
-    }
-
-    function resetTableFilters() {
-      document.getElementById('f-node').value = 'ALL';
-      document.getElementById('f-status').value = 'all';
-      document.getElementById('f-sos').value = 'all';
-      document.getElementById('f-search').value = '';
-      document.getElementById('f-from').value = '';
-      document.getElementById('f-to').value = '';
-      document.getElementById('f-min-water').value = '';
-      document.getElementById('f-min-nh3').value = '';
-      document.getElementById('f-min-h2s').value = '';
-      tableState.sort_by = 'received_at';
-      tableState.sort_dir = 'desc';
-      updateSortIndicators();
-      setDatePreset('all');
-    }
-
-    function toggleSort(col) {
-      if (tableState.sort_by === col) {
-        tableState.sort_dir = tableState.sort_dir === 'desc' ? 'asc' : 'desc';
-      } else {
-        tableState.sort_by = col;
-        tableState.sort_dir = 'desc';
-      }
-      tableState.page = 1;
-      updateSortIndicators();
-      fetchTableRecords();
-    }
-
-    function updateSortIndicators() {
-      document.querySelectorAll('.sort-ind').forEach(el => {
-        const col = el.dataset.sort;
-        if (col === tableState.sort_by) {
-          el.innerHTML = tableState.sort_dir === 'asc' ? '&#9650;' : '&#9660;';
-          el.className = 'sort-ind text-[#0F1B3D]';
-        } else {
-          el.innerHTML = '&#8597;';
-          el.className = 'sort-ind text-slate-300';
-        }
-      });
-    }
-
-    function onPageSizeChange() {
-      tableState.page_size = Number(document.getElementById('f-page-size').value) || 25;
-      tableState.page = 1;
-      fetchTableRecords();
-    }
-
-    function changePage(delta) {
-      const totalPages = Math.max(1, Math.ceil(tableState.total / tableState.page_size));
-      const next = tableState.page + delta;
-      if (next < 1 || next > totalPages) return;
-      tableState.page = next;
-      fetchTableRecords();
-    }
-
-    function buildTableQueryParams(overridePageSize) {
-      const params = new URLSearchParams();
-      if (tableState.node_code && tableState.node_code !== 'ALL') params.set('node_code', tableState.node_code);
-      if (tableState.status && tableState.status !== 'all') params.set('status', tableState.status);
-      if (tableState.sos && tableState.sos !== 'all') params.set('sos', tableState.sos);
-      if (tableState.date_preset && tableState.date_preset !== 'all' && tableState.date_preset !== 'custom') params.set('date_preset', tableState.date_preset);
-      if (tableState.from) params.set('from', tableState.from);
-      if (tableState.to) params.set('to', tableState.to);
-      if (tableState.search) params.set('search', tableState.search);
-      if (tableState.min_water !== '') params.set('min_water', tableState.min_water);
-      if (tableState.min_nh3 !== '') params.set('min_nh3', tableState.min_nh3);
-      if (tableState.min_h2s !== '') params.set('min_h2s', tableState.min_h2s);
-      params.set('sort_by', tableState.sort_by);
-      params.set('sort_dir', tableState.sort_dir);
-      params.set('page', String(overridePageSize ? 1 : tableState.page));
-      params.set('page_size', String(overridePageSize || tableState.page_size));
-      return params.toString();
-    }
-
-    async function fetchTableRecords() {
-      const tbody = document.getElementById('pg-table-body');
-      tbody.innerHTML = '<tr><td colspan="10" class="px-4 py-10 text-center text-slate-400">Mengambil data dari PostgreSQL...</td></tr>';
-
-      try {
-        const res = await fetch(`/api/v1/telemetry/records?${buildTableQueryParams()}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
-        const data = json.data || {};
-        const items = data.items || [];
-        const summary = data.summary || {};
-
-        latestTableItems = items;
-        tableState.total = Number(data.total || 0);
-
-        // Update KPI Strip
-        document.getElementById('tbl-kpi-total').innerText = tableState.total.toLocaleString('id-ID');
-        document.getElementById('tbl-kpi-sos').innerText = Number(summary.sos_count || 0).toLocaleString('id-ID');
-        document.getElementById('tbl-kpi-water').innerText =
-          summary.max_water_cm >= 0 ? `${Number(summary.max_water_cm).toFixed(1)} cm` : '— (N/A)';
-        const nh3Txt = summary.max_nh3_ppm >= 0 ? `${Number(summary.max_nh3_ppm).toFixed(1)}` : '—';
-        const h2sTxt = summary.max_h2s_ppm >= 0 ? `${Number(summary.max_h2s_ppm).toFixed(1)}` : '—';
-        document.getElementById('tbl-kpi-gas').innerText = `${nh3Txt} / ${h2sTxt} ppm`;
-
-        // Render Table Rows
-        if (items.length === 0) {
-          tbody.innerHTML = `
-            <tr>
-              <td colspan="10" class="px-4 py-14 text-center">
-                <div class="text-sm font-semibold text-slate-600">Tidak ada data cocok dengan filter</div>
-                <div class="text-xs text-slate-400 mt-1">Ubah kriteria filter atau tekan tombol Reset untuk melihat semua rekaman PostgreSQL.</div>
-              </td>
-            </tr>`;
-        } else {
-          tbody.innerHTML = items.map((rec, idx) => {
-            const st = classifyRecord(rec);
-            const battHtml = rec.battery_voltage < 0
-              ? '<span class="text-slate-400 text-[11px]">LCD SCC</span>'
-              : `<span class="font-semibold text-[#1E8E5A]">${Number(rec.battery_voltage).toFixed(2)} V</span>`;
-            const sosHtml = rec.sos_triggered
-              ? '<span class="px-2 py-0.5 rounded-md bg-[#FBE7E4] text-[#C0392B] border border-red-200 text-[10px] font-bold">SOS AKTIF</span>'
-              : '<span class="text-slate-400 text-[10px] font-semibold">AMAN</span>';
-            return `
-              <tr class="hover:bg-slate-50/90 transition-colors">
-                <td data-col="received_at" class="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">${formatWIB(rec.received_at)}</td>
-                <td data-col="sequence_no" class="px-4 py-2.5 font-mono text-slate-500">#${rec.sequence_no}</td>
-                <td data-col="node_code" class="px-4 py-2.5 font-semibold text-[#0F1B3D]">${rec.node_code}</td>
-                <td data-col="water_level_cm" class="px-4 py-2.5 text-right font-semibold">${fmtSensor(rec.water_level_cm, 'cm', 1)}</td>
-                <td data-col="ammonia_ppm" class="px-4 py-2.5 text-right font-semibold">${fmtSensor(rec.ammonia_ppm, 'ppm', 2)}</td>
-                <td data-col="h2s_ppm" class="px-4 py-2.5 text-right font-semibold">${fmtSensor(rec.h2s_ppm, 'ppm', 2)}</td>
-                <td data-col="battery_voltage" class="px-4 py-2.5 text-right">${battHtml}</td>
-                <td data-col="status" class="px-4 py-2.5 text-center">
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold border ${st.cls}">${st.label}</span>
-                </td>
-                <td data-col="sos_triggered" class="px-4 py-2.5 text-center">${sosHtml}</td>
-                <td data-col="action" class="px-4 py-2.5 text-center">
-                  <button type="button" onclick="openDetailModal(${idx})"
-                          class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#0F1B3D] hover:text-white text-[#0F1B3D] text-[11px] font-semibold transition">
-                    Detail
+            <!-- RINGKASAN 6 REKAMAN TERBARU -->
+            <div class="ui-card table-card">
+              <div class="panel-card" style="padding-bottom:12px">
+                <div class="panel-head" style="margin-bottom:0;border-bottom:0;padding-bottom:0">
+                  <div>
+                    <h3>Rekaman Telemetri Terbaru</h3>
+                    <p>6 paket data terakhir dari unit terpilih (klik tombol di kanan untuk filter penuh PostgreSQL)</p>
+                  </div>
+                  <button type="button" class="btn btn-white btn-sm" onclick="switchView('table')">
+                    Lihat Semua &amp; Filter &rarr;
                   </button>
-                </td>
-              </tr>`;
-          }).join('');
-        }
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Waktu (WIB)</th>
+                      <th>Seq #</th>
+                      <th>Node</th>
+                      <th class="text-right">Level Air</th>
+                      <th class="text-right">NH&#8323;</th>
+                      <th class="text-right">H&#8322;S</th>
+                      <th class="text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-recent-body">
+                    <tr><td colspan="7" class="empty-cell">Memuat data telemetri...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
 
-        applyColumnVisibility();
+          <!-- ============================================================ -->
+          <!-- VIEW 2: DATA TELEMETRI POSTGRESQL (FILTERABLE TABLE)         -->
+          <!-- ============================================================ -->
+          <section id="view-table" class="hidden">
+            <div class="page-header">
+              <div class="page-title-wrap">
+                <div class="makara-badge-box">
+                  <img src="/assets/brand/makara_big.png" alt="Makara Universitas Indonesia" />
+                </div>
+                <div>
+                  <div class="tag-row">
+                    <span class="tag-gold">POSTGRESQL EXPLORER</span>
+                    <span class="tag-sub">REST API <span class="code-chip">/api/v1/telemetry/records</span></span>
+                  </div>
+                  <h1 class="page-h1">Tabel Data Telemetri &amp; Filter Kolom</h1>
+                  <p class="page-desc">
+                    Saring rekaman berdasarkan node, status operasional, ambang sensor, rentang tanggal, pengurutan kolom, dan ekspor CSV.
+                  </p>
+                </div>
+              </div>
 
-        // Update Pagination Footer
-        const totalPages = Math.max(1, Math.ceil(tableState.total / tableState.page_size));
-        const startRow = tableState.total === 0 ? 0 : (tableState.page - 1) * tableState.page_size + 1;
-        const endRow = Math.min(tableState.total, tableState.page * tableState.page_size);
-        document.getElementById('pg-pagination-info').innerText =
-          `Menampilkan ${startRow}–${endRow} dari ${tableState.total.toLocaleString('id-ID')} rekaman PostgreSQL`;
-        document.getElementById('pg-page-indicator').innerText = `${tableState.page} / ${totalPages}`;
-        document.getElementById('btn-prev-page').disabled = tableState.page <= 1;
-        document.getElementById('btn-next-page').disabled = tableState.page >= totalPages;
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="10" class="px-4 py-12 text-center text-[#C0392B] font-semibold">Gagal memuat data dari API PostgreSQL: ${err.message}</td></tr>`;
-      }
-    }
+              <div class="header-controls">
+                <button type="button" class="btn btn-white" onclick="fetchTableRecords()">Muat Ulang</button>
+                <button type="button" class="btn btn-navy" onclick="exportFilteredCSV()">Ekspor CSV</button>
+              </div>
+            </div>
 
-    async function exportFilteredCSV() {
-      try {
-        const res = await fetch(`/api/v1/telemetry/records?${buildTableQueryParams(200)}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        const items = (json.data && json.data.items) || [];
-        if (items.length === 0) return;
+            <!-- 4 MINI KPI RINGKASAN HASIL FILTER -->
+            <div class="mini-kpi-grid">
+              <div class="ui-card mini-kpi">
+                <div class="mini-kpi-label">Total Rekaman Cocok</div>
+                <div id="tbl-kpi-total" class="mini-kpi-val">0</div>
+              </div>
+              <div class="ui-card mini-kpi">
+                <div class="mini-kpi-label">Kejadian SOS Aktif</div>
+                <div id="tbl-kpi-sos" class="mini-kpi-val txt-crit">0</div>
+              </div>
+              <div class="ui-card mini-kpi">
+                <div class="mini-kpi-label">Puncak Level Air</div>
+                <div id="tbl-kpi-water" class="mini-kpi-val">—</div>
+              </div>
+              <div class="ui-card mini-kpi">
+                <div class="mini-kpi-label">Puncak Gas (NH&#8323; / H&#8322;S)</div>
+                <div id="tbl-kpi-gas" class="mini-kpi-val">—</div>
+              </div>
+            </div>
 
-        const headers = ['record_id', 'received_at_wib', 'sequence_no', 'node_code', 'water_level_cm', 'ammonia_ppm', 'h2s_ppm', 'battery_voltage', 'sos_triggered'];
-        const csvLines = [
-          headers.join(','),
-          ...items.map(r => [
-            r.record_id,
-            `"${formatWIB(r.received_at)}"`,
-            r.sequence_no,
-            r.node_code,
-            r.water_level_cm,
-            r.ammonia_ppm,
-            r.h2s_ppm,
-            r.battery_voltage,
-            r.sos_triggered
-          ].join(','))
-        ];
-        const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `esos_telemetry_${new Date().toISOString().slice(0, 10)}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-      } catch (e) {
-        console.error('Export CSV gagal:', e);
-      }
-    }
+            <!-- PANEL FILTER KOLOM -->
+            <div class="ui-card filter-card">
+              <div class="filter-row-main">
+                <div>
+                  <label class="field-label" for="f-node">Unit Node</label>
+                  <select id="f-node" class="ui-select" onchange="applyFilters()">
+                    <option value="ALL">Semua Node</option>
+                    <option value="WC_01">WC_01 — Bilik Sanitasi 1</option>
+                  </select>
+                </div>
 
-    function openDetailModal(idx) {
-      const rec = latestTableItems[idx];
-      if (!rec) return;
-      const st = classifyRecord(rec);
-      document.getElementById('detail-modal-body').innerHTML = `
-        <div class="grid grid-cols-2 gap-3">
-          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <div class="text-[10px] uppercase font-bold text-slate-400">Node &amp; Sequence</div>
-            <div class="text-sm font-bold text-[#0F1B3D] mt-0.5">${rec.node_code} &bull; #${rec.sequence_no}</div>
-          </div>
-          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <div class="text-[10px] uppercase font-bold text-slate-400">Status Operasional</div>
-            <div class="mt-1"><span class="px-2 py-0.5 rounded-md text-[11px] font-semibold border ${st.cls}">${st.label}</span></div>
-          </div>
+                <div>
+                  <label class="field-label" for="f-status">Status Ambang</label>
+                  <select id="f-status" class="ui-select" onchange="applyFilters()">
+                    <option value="all">Semua Status</option>
+                    <option value="normal">NORMAL</option>
+                    <option value="warning">WARNING</option>
+                    <option value="critical">CRITICAL</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-sos">Status SOS</label>
+                  <select id="f-sos" class="ui-select" onchange="applyFilters()">
+                    <option value="all">Semua SOS</option>
+                    <option value="true">SOS Aktif</option>
+                    <option value="false">Aman (Normal)</option>
+                  </select>
+                </div>
+
+                <div class="filter-search-col">
+                  <label class="field-label" for="f-search">Cari Cepat (Node / Seq # / Record ID)</label>
+                  <input id="f-search" type="text" class="ui-input" placeholder="Contoh: WC_01 atau nomor sequence..." oninput="debouncedApplyFilters()" />
+                </div>
+              </div>
+
+              <div class="filter-row-sub">
+                <div>
+                  <span class="field-label">Rentang Cepat</span>
+                  <div class="ui-segments">
+                    <button type="button" class="ui-segment active" data-preset="all" onclick="setDatePreset('all')">Semua</button>
+                    <button type="button" class="ui-segment" data-preset="today" onclick="setDatePreset('today')">Hari Ini</button>
+                    <button type="button" class="ui-segment" data-preset="24h" onclick="setDatePreset('24h')">24 Jam</button>
+                    <button type="button" class="ui-segment" data-preset="7d" onclick="setDatePreset('7d')">7 Hari</button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-from">Dari Tanggal</label>
+                  <input id="f-from" type="date" class="ui-input w-date" onchange="onCustomDateChange()" />
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-to">Sampai Tanggal</label>
+                  <input id="f-to" type="date" class="ui-input w-date" onchange="onCustomDateChange()" />
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-min-water">Min Air (cm)</label>
+                  <input id="f-min-water" type="number" step="0.1" class="ui-input w-num" placeholder="&ge; 0" oninput="debouncedApplyFilters()" />
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-min-nh3">Min NH&#8323; (ppm)</label>
+                  <input id="f-min-nh3" type="number" step="0.1" class="ui-input w-num" placeholder="&ge; 0" oninput="debouncedApplyFilters()" />
+                </div>
+
+                <div>
+                  <label class="field-label" for="f-min-h2s">Min H&#8322;S (ppm)</label>
+                  <input id="f-min-h2s" type="number" step="0.1" class="ui-input w-num" placeholder="&ge; 0" oninput="debouncedApplyFilters()" />
+                </div>
+
+                <div class="filter-actions">
+                  <button id="btn-col-toggle" type="button" class="btn btn-white" onclick="toggleColumnMenu()">Kolom &#9662;</button>
+                  <button type="button" class="btn btn-secondary" onclick="resetTableFilters()">Reset</button>
+
+                  <div id="col-menu" class="col-popover hidden">
+                    <div class="col-popover-title">Tampilkan Kolom Tabel</div>
+                    <div id="col-checkboxes"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TABEL UTAMA POSTGRESQL -->
+            <div class="ui-card table-card">
+              <div class="table-wrap">
+                <table class="data-table wide">
+                  <thead>
+                    <tr>
+                      <th data-col="received_at" class="sortable" onclick="toggleSort('received_at')">
+                        Waktu (WIB) <span class="sort-ind active" data-sort="received_at">&#9660;</span>
+                      </th>
+                      <th data-col="sequence_no" class="sortable" onclick="toggleSort('sequence_no')">
+                        Seq # <span class="sort-ind" data-sort="sequence_no">&#8597;</span>
+                      </th>
+                      <th data-col="node_code" class="sortable" onclick="toggleSort('node_code')">
+                        Node <span class="sort-ind" data-sort="node_code">&#8597;</span>
+                      </th>
+                      <th data-col="water_level_cm" class="sortable text-right" onclick="toggleSort('water_level_cm')">
+                        Level Air <span class="sort-ind" data-sort="water_level_cm">&#8597;</span>
+                      </th>
+                      <th data-col="ammonia_ppm" class="sortable text-right" onclick="toggleSort('ammonia_ppm')">
+                        NH&#8323; <span class="sort-ind" data-sort="ammonia_ppm">&#8597;</span>
+                      </th>
+                      <th data-col="h2s_ppm" class="sortable text-right" onclick="toggleSort('h2s_ppm')">
+                        H&#8322;S <span class="sort-ind" data-sort="h2s_ppm">&#8597;</span>
+                      </th>
+                      <th data-col="battery_voltage" class="sortable text-right" onclick="toggleSort('battery_voltage')">
+                        Baterai / SCC <span class="sort-ind" data-sort="battery_voltage">&#8597;</span>
+                      </th>
+                      <th data-col="status" class="text-center">Status</th>
+                      <th data-col="sos_triggered" class="sortable text-center" onclick="toggleSort('sos_triggered')">
+                        SOS <span class="sort-ind" data-sort="sos_triggered">&#8597;</span>
+                      </th>
+                      <th data-col="action" class="text-center">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pg-table-body">
+                    <tr><td colspan="10" class="empty-cell">Memuat rekaman dari PostgreSQL...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- PAGINASI -->
+              <div class="pagination-bar">
+                <div id="pg-pagination-info">Menampilkan 0 rekaman PostgreSQL</div>
+                <div class="pagination-controls">
+                  <label for="f-page-size">Baris/hal:
+                    <select id="f-page-size" class="page-size-select" onchange="onPageSizeChange()">
+                      <option value="10">10</option>
+                      <option value="25" selected>25</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                    </select>
+                  </label>
+                  <button id="btn-prev-page" type="button" class="btn btn-white btn-sm" onclick="changePage(-1)">&larr; Prev</button>
+                  <span id="pg-page-indicator" class="page-num">1 / 1</span>
+                  <button id="btn-next-page" type="button" class="btn btn-white btn-sm" onclick="changePage(1)">Next &rarr;</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- FOOTER -->
+          <footer class="page-footer">
+            <span><strong>Smart-Sanitation eSOS</strong> &bull; Fakultas Teknik Universitas Indonesia (Kelompok 4)</span>
+            <span>Mode 100% Offline Lokal &bull; Zero External CDN</span>
+          </footer>
+
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL DETAIL FORENSIK REKAMAN POSTGRESQL                             -->
+  <!-- ==================================================================== -->
+  <div id="detail-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeDetailModal()">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <div class="modal-header">
+        <div class="modal-title">
+          <img src="/assets/brand/makara_big.png" alt="Logo UI" />
+          <h3 id="modal-heading">Detail Forensik Rekaman PostgreSQL</h3>
         </div>
-        <div class="space-y-2 border-t border-slate-100 pt-3">
-          <div class="flex justify-between"><span class="text-slate-500">Record ID (UUIDv7)</span><span class="font-mono text-[11px] text-[#0F1B3D]">${rec.record_id}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Waktu Diterima (WIB)</span><span class="font-mono font-semibold">${formatWIB(rec.received_at)}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Level Air Tangki</span><span class="font-mono font-semibold">${rec.water_level_cm < 0 ? 'N/A (-1)' : rec.water_level_cm + ' cm'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Amonia (NH₃)</span><span class="font-mono font-semibold">${rec.ammonia_ppm < 0 ? 'N/A (-1)' : rec.ammonia_ppm + ' ppm'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Hidrogen Sulfida (H₂S)</span><span class="font-mono font-semibold">${rec.h2s_ppm < 0 ? 'N/A (-1)' : rec.h2s_ppm + ' ppm'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Tegangan Baterai</span><span class="font-mono font-semibold">${rec.battery_voltage < 0 ? 'Dipantau via LCD SCC (-1)' : rec.battery_voltage + ' V'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-500">Tombol Darurat SOS</span><span class="font-mono font-semibold">${rec.sos_triggered ? 'AKTIF (TRUE)' : 'NORMAL (FALSE)'}</span></div>
-        </div>
-        <div>
-          <div class="text-[10px] uppercase font-bold text-slate-400 mb-1">JSON Mentah PostgreSQL</div>
-          <pre class="p-3 rounded-xl bg-[#0F1B3D] text-slate-100 font-mono text-[11px] overflow-x-auto">${JSON.stringify(rec, null, 2)}</pre>
-        </div>
-      `;
-      document.getElementById('detail-modal').classList.remove('hidden');
-    }
+        <button type="button" class="modal-close" onclick="closeDetailModal()" aria-label="Tutup">&times;</button>
+      </div>
+      <div id="detail-modal-body" class="modal-body custom-scroll"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-navy" onclick="closeDetailModal()">Tutup</button>
+      </div>
+    </div>
+  </div>
 
-    function closeDetailModal() {
-      document.getElementById('detail-modal').classList.add('hidden');
-    }
-
-    // =========================================================================
-    // ACTUATOR COMMAND & EMERGENCY BANNER
-    // =========================================================================
-    async function sendCommand(commandType, angleDeg) {
-      const box = document.getElementById('actuator-alert');
-      box.className = 'mt-3 p-2.5 rounded-xl border text-xs font-medium bg-blue-50 border-blue-200 text-blue-800';
-      box.innerText = `Mengirim perintah ${commandType} (${angleDeg}°) ke ${targetNode}...`;
-      box.classList.remove('hidden');
-
-      const idemKey = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-        const r = Math.random() * 16 | 0;
-        return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-      });
-
-      try {
-        const res = await fetch('/api/v1/actuator/commands', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idemKey },
-          body: JSON.stringify({ node_code: targetNode, command_type: commandType, target_angle_deg: angleDeg }),
-        });
-        const json = await res.json();
-        if (res.ok) {
-          box.className = 'mt-3 p-2.5 rounded-xl border text-xs font-medium bg-[#E6F4EC] border-emerald-200 text-[#1E8E5A]';
-          box.innerText = `Berhasil: ${json.data?.message || 'Perintah tersimpan di antrean aktuator.'}`;
-        } else {
-          box.className = 'mt-3 p-2.5 rounded-xl border text-xs font-medium bg-[#FBE7E4] border-red-200 text-[#C0392B]';
-          box.innerText = `Gagal: ${json.error?.message || res.statusText}`;
-        }
-      } catch (err) {
-        box.className = 'mt-3 p-2.5 rounded-xl border text-xs font-medium bg-[#FBE7E4] border-red-200 text-[#C0392B]';
-        box.innerText = `Kesalahan jaringan: ${err.message}`;
-      }
-    }
-
-    function showEmergency(msg) {
-      document.getElementById('emergency-text').innerText = msg;
-      document.getElementById('emergency-banner').classList.remove('hidden');
-    }
-    function dismissEmergency() {
-      document.getElementById('emergency-banner').classList.add('hidden');
-    }
-
-    // =========================================================================
-    // WEBSOCKET LIVE HUB
-    // =========================================================================
-    function connectWebSocket() {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host || 'localhost:8000'}/api/v1/ws`;
-      ws = new WebSocket(wsUrl);
-
-      ws.onopen = () => {
-        document.getElementById('ws-dot').className = 'w-2 h-2 rounded-full bg-[#1E8E5A] pulse-dot';
-        const txt = document.getElementById('ws-status-text');
-        txt.className = 'font-semibold text-[#1E8E5A]';
-        txt.innerText = 'LIVE';
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'TELEMETRY_STREAM' && msg.payload) {
-            const d = normalizeTelemetry(msg.payload);
-            if (d.node_code === targetNode) {
-              updateDashboardKPI(d);
-              pushChartPoint(formatShortTime(d.received_at), d.water_level_cm, d.ammonia_ppm, d.h2s_ppm);
-              dashRecentCache.unshift(d);
-              if (dashRecentCache.length > 6) dashRecentCache.pop();
-              renderDashRecentRows(dashRecentCache);
-            }
-            // Jika pengguna sedang di tab Data Telemetri halaman 1, segarkan otomatis agar live
-            if (activeView === 'table' && tableState.page === 1) {
-              setTimeout(fetchTableRecords, 3200); // tunggu micro-batch PostgreSQL 3s
-            }
-          } else if (msg.type === 'EMERGENCY_ALERT') {
-            showEmergency(msg.payload?.message || 'DARURAT: Tombol SOS aktif!');
-          }
-        } catch (e) {
-          console.error('WS parse error:', e);
-        }
-      };
-
-      ws.onclose = () => {
-        document.getElementById('ws-dot').className = 'w-2 h-2 rounded-full bg-amber-400';
-        const txt = document.getElementById('ws-status-text');
-        txt.className = 'font-semibold text-amber-700';
-        txt.innerText = 'RECONNECT';
-        reconnectTimer = setTimeout(connectWebSocket, 3000);
-      };
-
-      ws.onerror = () => ws.close();
-    }
-
-    // =========================================================================
-    // JAM WIB & INISIALISASI
-    // =========================================================================
-    function updateClock() {
-      const el = document.getElementById('live-clock');
-      if (el) el.innerText = new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false }) + ' WIB';
-    }
-    setInterval(updateClock, 1000);
-    updateClock();
-
-    window.addEventListener('DOMContentLoaded', async () => {
-      initColumnMenu();
-      await loadNodes();
-      await refreshDashboardHistory();
-      connectWebSocket();
-    });
-  </script>
+  <script src="/assets/js/app.js"></script>
 </body>
 </html>
