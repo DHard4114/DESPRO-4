@@ -3,21 +3,26 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// API struct menampung dependensi koneksi DB
+// API struct menampung dependensi koneksi DB dan MQTT Broker
 type API struct {
-	DBPool *pgxpool.Pool
+	DBPool     *pgxpool.Pool
+	MQTTClient paho.Client
 }
 
 // ErrorEnvelope adalah standar error response REST API [ADR-05]
@@ -112,13 +117,14 @@ func (api *API) GetLatestTelemetry(w http.ResponseWriter, r *http.Request) {
 // ActuationCommandPayload mendefinisikan JSON request body untuk perintah servo
 type ActuationCommandPayload struct {
 	NodeCode       string `json:"node_code"`
-	CommandType    string `json:"command_type"` // OPEN_VALVE, CLOSE_VALVE, FLUSH_TANK
-	TargetAngleDeg int    `json:"target_angle_deg,omitempty"`
+	CommandType    string `json:"command_type"` // OPEN_VALVE, CLOSE_VALVE, FLUSH_TANK (atau alias LOCK_DOOR, UNLOCK_DOOR, FLUSH, DIRECT_ANGLE)
+	TargetAngleDeg int    `json:"target_angle_deg"`
+	DirectAngle    bool   `json:"direct_angle,omitempty"`
 }
 
 // PostActuatorCommand godoc
 // @Summary Kirim perintah aktuator (Servo)
-// @Description Endpoint menerima perintah aktuator untuk node tertentu dan menyimpannya ke antrean database.
+// @Description Endpoint menerima perintah aktuator untuk node tertentu, menyimpannya ke PostgreSQL, dan mem-publish perintah downlink ke broker MQTT menuju Gateway.
 // @Tags Actuator
 // @Accept json
 // @Produce json
@@ -149,6 +155,55 @@ func (api *API) PostActuatorCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	payload.NodeCode = strings.TrimSpace(payload.NodeCode)
+	if payload.NodeCode == "" {
+		respondError(w, http.StatusBadRequest, "INVALID_NODE", "Field node_code wajib diisi.")
+		return
+	}
+
+	if payload.TargetAngleDeg < 0 || payload.TargetAngleDeg > 180 {
+		respondError(w, http.StatusBadRequest, "INVALID_ANGLE", "target_angle_deg harus berada di rentang 0..180 derajat.")
+		return
+	}
+
+	// Pemetaan ke kontrak DB (OPEN_VALVE, CLOSE_VALVE, FLUSH_TANK) & kontrak biner Gateway/Node WC (CMD 1..4)
+	var dbCmdType string
+	var fwCmdID uint8
+	fwParam := uint8(payload.TargetAngleDeg)
+
+	switch strings.ToUpper(strings.TrimSpace(payload.CommandType)) {
+	case "CLOSE_VALVE", "LOCK_DOOR":
+		dbCmdType = "CLOSE_VALVE"
+		fwCmdID = 1 // CMD_LOCK_DOOR
+		if payload.TargetAngleDeg == 0 && !payload.DirectAngle {
+			fwParam = 90
+		}
+	case "OPEN_VALVE", "UNLOCK_DOOR":
+		dbCmdType = "OPEN_VALVE"
+		fwCmdID = 2 // CMD_UNLOCK_DOOR
+	case "FLUSH_TANK", "FLUSH":
+		dbCmdType = "FLUSH_TANK"
+		fwCmdID = 3 // CMD_FLUSH (buka, tahan 2.5s, tutup)
+		if payload.TargetAngleDeg == 0 {
+			fwParam = 90
+		}
+	case "DIRECT_ANGLE":
+		if payload.TargetAngleDeg >= 45 {
+			dbCmdType = "CLOSE_VALVE"
+		} else {
+			dbCmdType = "OPEN_VALVE"
+		}
+		fwCmdID = 4 // CMD_DIRECT_ANGLE
+	default:
+		respondError(w, http.StatusBadRequest, "INVALID_COMMAND_TYPE", "command_type tidak dikenal (gunakan CLOSE_VALVE, OPEN_VALVE, FLUSH_TANK, atau DIRECT_ANGLE).")
+		return
+	}
+
+	if payload.DirectAngle {
+		fwCmdID = 4 // CMD_DIRECT_ANGLE
+		fwParam = uint8(payload.TargetAngleDeg)
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
@@ -171,11 +226,41 @@ func (api *API) PostActuatorCommand(w http.ResponseWriter, r *http.Request) {
 		RETURNING command_id
 	`
 	var commandID uuid.UUID
-	err = api.DBPool.QueryRow(ctx, insertQuery, nodeID, idempotencyKey, payload.CommandType).Scan(&commandID)
+	err = api.DBPool.QueryRow(ctx, insertQuery, nodeID, idempotencyKey, dbCmdType).Scan(&commandID)
 	if err != nil {
-		// Asumsi error adalah constraint violation (Idempotency)
-		respondError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "Perintah dengan Idempotency-Key ini sudah pernah diproses.")
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			respondError(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "Perintah dengan Idempotency-Key ini sudah pernah diproses.")
+			return
+		}
+		log.Printf("[ACTUATOR DB ERROR] Gagal menyimpan perintah aktuator: %v", err)
+		respondError(w, http.StatusInternalServerError, "DB_ERROR", "Gagal menyimpan perintah aktuator ke PostgreSQL.")
 		return
+	}
+
+	// Publish perintah downlink ke Broker MQTT agar diterima ESP32 Gateway (topik esos/+/+/command)
+	mqttTopic := fmt.Sprintf("esos/gateway_01/%s/command", payload.NodeCode)
+	mqttBody, _ := json.Marshal(map[string]interface{}{
+		"node_code":  payload.NodeCode,
+		"command_id": fwCmdID,
+		"parameter":  fwParam,
+	})
+
+	mqttStatus := "PENDING"
+	respMsg := fmt.Sprintf("Perintah tersimpan di PostgreSQL (PENDING), broker MQTT belum siap (%s).", mqttTopic)
+
+	if api.MQTTClient != nil && api.MQTTClient.IsConnected() {
+		tok := api.MQTTClient.Publish(mqttTopic, 1, false, mqttBody)
+		if tok.WaitTimeout(3*time.Second) && tok.Error() == nil {
+			mqttStatus = "SENT"
+			_, _ = api.DBPool.Exec(ctx, "UPDATE actuation_commands SET status = 'SENT' WHERE command_id = $1", commandID)
+			respMsg = fmt.Sprintf("Perintah CMD=%d (%d°) dikirim ke MQTT (%s). Menunggu jendela RX LoRa Node %s.", fwCmdID, fwParam, mqttTopic, payload.NodeCode)
+			log.Printf("[ACTUATOR MQTT TX] Topic=%s | Payload=%s | CommandID=%s", mqttTopic, string(mqttBody), commandID.String())
+		} else {
+			log.Printf("[ACTUATOR MQTT ERROR] Gagal publish ke %s: %v", mqttTopic, tok.Error())
+		}
+	} else {
+		log.Printf("[ACTUATOR MQTT WARN] Klien MQTT tidak terhubung; perintah %s hanya tersimpan PENDING di DB.", commandID.String())
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -183,8 +268,14 @@ func (api *API) PostActuatorCommand(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status": "success",
 		"data": map[string]interface{}{
-			"command_id": commandID.String(),
-			"message":    "Perintah diterima dan sedang diproses (PENDING).",
+			"command_id":    commandID.String(),
+			"node_code":     payload.NodeCode,
+			"db_command":    dbCmdType,
+			"fw_command_id": fwCmdID,
+			"parameter":     fwParam,
+			"mqtt_topic":    mqttTopic,
+			"mqtt_status":   mqttStatus,
+			"message":       respMsg,
 		},
 	})
 }

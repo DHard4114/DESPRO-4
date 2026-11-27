@@ -3,17 +3,19 @@ package api
 import (
 	"net/http"
 
+	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/gorilla/mux"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/cors"
 )
 
 // SetupRouter merangkai router, middleware, REST endpoint, dan WebSocket
-func SetupRouter(dbPool *pgxpool.Pool, wsHub *WSHub) http.Handler {
+func SetupRouter(dbPool *pgxpool.Pool, wsHub *WSHub, mqttClient paho.Client) http.Handler {
 	router := mux.NewRouter()
 
 	apiHandler := &API{
-		DBPool: dbPool,
+		DBPool:     dbPool,
+		MQTTClient: mqttClient,
 	}
 
 	// Middleware CORS Terbuka (Open Intranet)

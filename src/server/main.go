@@ -69,8 +69,8 @@ func main() {
 	}
 	defer mqttConn.Disconnect(250)
 
-	// 7. Setup & Jalankan HTTP Server (REST API + WS)
-	router := api.SetupRouter(db.Pool, wsHub)
+	// 7. Setup & Jalankan HTTP Server (REST API + WS + MQTT Downlink)
+	router := api.SetupRouter(db.Pool, wsHub, mqttConn)
 	server := &http.Server{
 		Addr:    ":8000",
 		Handler: router,

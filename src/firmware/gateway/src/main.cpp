@@ -31,10 +31,12 @@
 // ==========================================
 // 0. FEATURE FLAGS & CONFIGURATION
 // ==========================================
-// Tahap operasional saat ini: Uplink-Only.
-// Node WC beroperasi transmit-only dan langsung standby (tidak membuka RX window).
-// Gateway dinonaktifkan dari memancarkan downlink agar radio tetap siaga RX kontinu.
-#define ENABLE_GATEWAY_DOWNLINK     0   // 0 = Nonaktif (Uplink-Only), 1 = Mode Pengembangan
+// Mode Downlink Class-A:
+// Setelah Node WC memancarkan uplink 34-byte, Node WC jeda 100 ms lalu membuka RX Single Window (~410 ms).
+// Gateway menunggu DOWNLINK_TX_DELAY_MS (145 ms) lalu memancarkan paket ActuatorCommand (10-byte)
+// tepat di tengah jendela dengar Node WC, kemudian segera kembali ke RX Continuous.
+#define ENABLE_GATEWAY_DOWNLINK     1   // 1 = Aktif (Uplink + Downlink Aktuator Servo)
+#define DOWNLINK_TX_DELAY_MS      145   // Jeda sinkronisasi menuju jendela RX Node WC (100..510 ms)
 
 // ==========================================
 // 1. OBJEK PERANGKAT KERAS & KERNEL FREERTOS
@@ -58,6 +60,7 @@ static volatile bool g_mqtt_connected = false;
 
 // Handle FreeRTOS
 QueueHandle_t xQueueTelemetry = NULL;
+QueueHandle_t xQueueDownlinkCmd = NULL;
 TaskHandle_t  TaskLoRaRxHandle = NULL;
 SemaphoreHandle_t fsMutex = NULL;
 SemaphoreHandle_t mqttMutex = NULL;
@@ -665,8 +668,46 @@ void vTaskLoRaRx(void *pvParameters) {
                           record.payload.sequence_no);
         }
 
-        // Catatan Operasional: Dalam fase Uplink-Only, Gateway TIDAK memancarkan downlink.
-        // Radio segera dikembalikan ke mode siaga penerimaan kontinu.
+#if ENABLE_GATEWAY_DOWNLINK
+        // 7. LoRa Class-A Downlink: Jika ada perintah aktuator tertunda untuk node ini (atau "ALL"),
+        // pancarkan tepat saat Node WC membuka RX Single Window (100..510 ms setelah TX selesai).
+        if (xQueueDownlinkCmd != NULL) {
+            UBaseType_t pendingCount = uxQueueMessagesWaiting(xQueueDownlinkCmd);
+            ActuatorCommand matchedCmd;
+            bool hasMatchedCmd = false;
+
+            for (UBaseType_t i = 0; i < pendingCount; i++) {
+                ActuatorCommand candidate;
+                if (xQueueReceive(xQueueDownlinkCmd, &candidate, 0) == pdTRUE) {
+                    if (!hasMatchedCmd &&
+                        (strncmp(candidate.node_code, safe_node, 8) == 0 ||
+                         strncmp(candidate.node_code, "ALL", 3) == 0)) {
+                        matchedCmd = candidate;
+                        hasMatchedCmd = true;
+                    } else {
+                        xQueueSendToBack(xQueueDownlinkCmd, &candidate, 0);
+                    }
+                }
+            }
+
+            if (hasMatchedCmd) {
+                vTaskDelay(pdMS_TO_TICKS(DOWNLINK_TX_DELAY_MS));
+                radio.clearDio0Action();
+                int txState = radio.transmit((uint8_t*)&matchedCmd, sizeof(ActuatorCommand));
+                if (txState == RADIOLIB_ERR_NONE) {
+                    Serial.printf("[LORA DOWNLINK TX SUKSES] Target=%.8s | CMD=%u | Param=%u (10 Bytes terkirim ke RX Window)\n",
+                                  matchedCmd.node_code, matchedCmd.command_id, matchedCmd.parameter);
+                } else {
+                    Serial.printf("[LORA DOWNLINK TX GAGAL] Target=%.8s | Kode RadioLib=%d\n",
+                                  matchedCmd.node_code, txState);
+                }
+                radio.setDio0Action(isr_lora_rx, RISING);
+                ulTaskNotifyTake(pdTRUE, 0); // Bersihkan notifikasi residu dari proses TX
+            }
+        }
+#endif
+
+        // Kembalikan radio ke mode siaga penerimaan kontinu.
         ensureRadioRxMode();
     }
 }
@@ -927,7 +968,7 @@ void handleMqttIncoming(char* topic, byte* payload, unsigned int length) {
         Serial.printf("[MQTT RX ERROR] parameter %u overflow (> 255)!\n", raw_param);
         return;
     }
-    if ((raw_cmd == 1 || raw_cmd == 2) && raw_param > 180) {
+    if (raw_cmd >= 1 && raw_cmd <= 4 && raw_param > 180) {
         Serial.printf("[MQTT RX ERROR] Sudut servo %u di luar batas (0..180)!\n", raw_param);
         return;
     }
@@ -939,9 +980,21 @@ void handleMqttIncoming(char* topic, byte* payload, unsigned int length) {
                   node_str, raw_cmd, raw_param);
     Serial.println(F("   -> Node WC saat ini berjalan dalam mode Uplink-Only (tidak membuka RX window)."));
 #else
-    // Mode pengembangan downlink (jika diaktifkan via feature flag)
-    Serial.printf("[MQTT RX DEV] Komando valid diterima untuk '%.8s' (CMD=%u, PARAM=%u)\n",
-                  node_str, raw_cmd, raw_param);
+    if (xQueueDownlinkCmd != NULL) {
+        ActuatorCommand downCmd;
+        memset(&downCmd, 0, sizeof(ActuatorCommand));
+        strncpy(downCmd.node_code, node_str, sizeof(downCmd.node_code) - 1);
+        downCmd.command_id = (uint8_t)raw_cmd;
+        downCmd.parameter  = (uint8_t)raw_param;
+
+        if (xQueueSend(xQueueDownlinkCmd, &downCmd, 0) != pdPASS) {
+            ActuatorCommand dropped;
+            xQueueReceive(xQueueDownlinkCmd, &dropped, 0); // Buang yang paling lama agar perintah terbaru masuk
+            xQueueSend(xQueueDownlinkCmd, &downCmd, 0);
+        }
+        Serial.printf("[MQTT RX DOWNLINK QUEUED] Target='%.8s' | CMD=%u | Param=%u -> Menunggu uplink Node WC untuk dikirim via LoRa.\n",
+                      downCmd.node_code, downCmd.command_id, downCmd.parameter);
+    }
 #endif
 }
 
@@ -1083,8 +1136,9 @@ void setup() {
     mqttMutex = xSemaphoreCreateMutex();
     rtcMutex = xSemaphoreCreateMutex();
     xQueueTelemetry = xQueueCreate(50, sizeof(GatewayTelemetryRecord));
+    xQueueDownlinkCmd = xQueueCreate(8, sizeof(ActuatorCommand));
 
-    if (fsMutex == NULL || mqttMutex == NULL || rtcMutex == NULL || xQueueTelemetry == NULL) {
+    if (fsMutex == NULL || mqttMutex == NULL || rtcMutex == NULL || xQueueTelemetry == NULL || xQueueDownlinkCmd == NULL) {
         Serial.println(F("[FATAL] Gagal membuat kernel primitives FreeRTOS! Halting."));
         while (1) { vTaskDelay(pdMS_TO_TICKS(1000)); }
     }
