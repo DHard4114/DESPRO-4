@@ -27,7 +27,10 @@ func SetupRouter(dbPool *pgxpool.Pool, wsHub *WSHub) http.Handler {
 	v1 := router.PathPrefix("/api/v1").Subrouter()
 
 	// REST API Endpoint
+	v1.HandleFunc("/nodes", apiHandler.GetNodes).Methods("GET")
 	v1.HandleFunc("/nodes/{node_code}/telemetry/latest", apiHandler.GetLatestTelemetry).Methods("GET")
+	v1.HandleFunc("/telemetry/history", apiHandler.GetTelemetryHistory).Methods("GET")
+	v1.HandleFunc("/telemetry/records", apiHandler.GetTelemetryRecords).Methods("GET")
 	v1.HandleFunc("/actuator/commands", apiHandler.PostActuatorCommand).Methods("POST")
 
 	// WebSocket Endpoint
