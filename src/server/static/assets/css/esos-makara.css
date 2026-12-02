@@ -519,8 +519,32 @@ button, input, select { font-family: inherit; }
 }
 
 .sync-meta { display: flex; flex-direction: column; line-height: 1.2; }
+.sync-label-row { display: flex; align-items: center; gap: 6px; }
 .sync-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .sync-time { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--brand-secondary); margin-top: 2px; }
+
+/* Freshness Indicator (Identik sinergi1-dopfma FreshnessIndicator.tsx) */
+.freshness-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  line-height: 1;
+}
+.freshness-inline .fresh-state { text-transform: lowercase; font-weight: 700; }
+.freshness-inline .fresh-state.is-live { color: var(--status-ok); }
+.freshness-inline .fresh-state.is-stale { color: var(--status-warn); }
+.freshness-inline .fresh-state.is-offline { color: var(--status-crit); }
+.freshness-inline .fresh-ago { color: #94A3B8; font-family: var(--font-mono); font-weight: 500; }
+
+.section-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 
 /* ============================================================================
  * CARDS & GRIDS

@@ -18,6 +18,7 @@
   let filterDebounce = null;
   let dashRecentCache = [];
   let latestTableItems = [];
+  let latestDataTimestampMs = null;
 
   const tableState = {
     node_code: 'ALL',
@@ -387,6 +388,12 @@
     document.getElementById('last-update').innerText = formatWIB(d.received_at);
     document.getElementById('val-seq').innerText = `#${d.sequence_no}`;
 
+    const tsMs = d.received_at ? new Date(d.received_at).getTime() : NaN;
+    if (!isNaN(tsMs)) {
+      latestDataTimestampMs = tsMs;
+      updateFreshnessIndicators();
+    }
+
     // Water Level
     const barW = document.getElementById('bar-water');
     if (d.water_level_cm < 0) {
@@ -444,6 +451,7 @@
     if (d.sos_triggered) {
       bSos.className = 'badge badge-crit';
       bSos.innerText = 'SOS AKTIF';
+      setServoUIState('unlocked', 0);
       showEmergency(`PERINGATAN DARURAT: Tombol SOS pada ${d.node_code} aktif (Seq #${d.sequence_no})!`);
     } else {
       bSos.className = 'badge badge-ok';
@@ -506,7 +514,12 @@
 
       dashRecentCache = [...items].reverse();
       renderDashRecentRows(dashRecentCache);
-      if (items.length > 0) updateDashboardKPI(items[items.length - 1]);
+      if (items.length > 0) {
+        updateDashboardKPI(items[items.length - 1]);
+      } else {
+        latestDataTimestampMs = null;
+        updateFreshnessIndicators();
+      }
     } catch (e) {
       console.warn('Gagal memuat riwayat dashboard:', e);
     }
@@ -798,6 +811,41 @@
   // ==========================================================================
   // 6. ACTUATOR COMMAND & EMERGENCY BANNER
   // ==========================================================================
+  function setServoUIState(mode, angleDeg) {
+    const badge = document.getElementById('servo-state-badge');
+    const btnLock = document.getElementById('btn-servo-lock');
+    const btnUnlock = document.getElementById('btn-servo-unlock');
+    const slider = document.getElementById('servo-angle-slider');
+    const readout = document.getElementById('servo-angle-readout');
+
+    if (mode === 'sending') {
+      if (badge) {
+        badge.className = 'badge badge-warn';
+        badge.innerText = `MENGIRIM ${angleDeg}°...`;
+      }
+      return;
+    }
+
+    if (slider) slider.value = String(angleDeg);
+    if (readout) readout.innerText = `${angleDeg}°`;
+
+    if (mode === 'locked' || angleDeg >= 45) {
+      if (badge) {
+        badge.className = 'badge badge-info';
+        badge.innerText = `TERKUNCI • ${angleDeg}°`;
+      }
+      if (btnLock) btnLock.className = 'act-btn act-btn-primary';
+      if (btnUnlock) btnUnlock.className = 'act-btn act-btn-outline';
+    } else {
+      if (badge) {
+        badge.className = 'badge badge-ok';
+        badge.innerText = `TERBUKA • ${angleDeg}°`;
+      }
+      if (btnLock) btnLock.className = 'act-btn act-btn-outline';
+      if (btnUnlock) btnUnlock.className = 'act-btn act-btn-primary';
+    }
+  }
+
   window.onAngleSliderChange = function (val) {
     const out = document.getElementById('servo-angle-readout');
     if (out) out.innerText = `${val}°`;
@@ -812,9 +860,24 @@
 
   window.sendCommand = async function (commandType, angleDeg, isDirectAngle) {
     const box = document.getElementById('actuator-alert');
-    const labelCmd = isDirectAngle ? `DIRECT_ANGLE (${angleDeg}°)` : `${commandType} (${angleDeg}°)`;
+    const btnLock = document.getElementById('btn-servo-lock');
+    const btnUnlock = document.getElementById('btn-servo-unlock');
+    const btnApply = document.getElementById('btn-servo-apply');
+    const deg = Number(angleDeg);
+
+    const actionLabel = isDirectAngle
+      ? `Atur Sudut (${deg}°)`
+      : commandType === 'CLOSE_VALVE'
+        ? `Kunci Pintu (${deg}°)`
+        : `Buka Kunci (${deg}°)`;
+
+    setServoUIState('sending', deg);
+    if (btnLock) btnLock.disabled = true;
+    if (btnUnlock) btnUnlock.disabled = true;
+    if (btnApply) btnApply.disabled = true;
+
     box.className = 'actuator-alert info';
-    box.innerText = `Mengirim perintah ${labelCmd} ke ${targetNode} via MQTT...`;
+    box.innerText = `Mengirim perintah ${actionLabel} ke ${targetNode}...`;
     box.classList.remove('hidden');
 
     const idemKey = (window.crypto && crypto.randomUUID)
@@ -831,14 +894,16 @@
         body: JSON.stringify({
           node_code: targetNode,
           command_type: commandType,
-          target_angle_deg: Number(angleDeg),
+          target_angle_deg: deg,
           direct_angle: Boolean(isDirectAngle),
         }),
       });
       const json = await res.json();
       if (res.ok) {
+        const nextMode = deg >= 45 ? 'locked' : 'unlocked';
+        setServoUIState(nextMode, deg);
         box.className = 'actuator-alert ok';
-        box.innerText = `Terkirim: ${(json.data && json.data.message) || 'Perintah diteruskan ke MQTT Gateway.'}`;
+        box.innerText = (json.data && json.data.message) || `Perintah ${actionLabel} terkirim ke Gateway.`;
       } else {
         box.className = 'actuator-alert err';
         box.innerText = `Gagal: ${(json.error && json.error.message) || res.statusText}`;
@@ -846,6 +911,10 @@
     } catch (err) {
       box.className = 'actuator-alert err';
       box.innerText = `Kesalahan jaringan: ${err.message}`;
+    } finally {
+      if (btnLock) btnLock.disabled = false;
+      if (btnUnlock) btnUnlock.disabled = false;
+      if (btnApply) btnApply.disabled = false;
     }
   };
 
@@ -909,9 +978,69 @@
     ws.onerror = () => ws.close();
   }
 
+  function formatTimeAgo(diffSec) {
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) {
+      const m = Math.floor(diffSec / 60);
+      const s = diffSec % 60;
+      return s > 0 && m < 10 ? `${m}m ${s}s ago` : `${m}m ago`;
+    }
+    if (diffSec < 86400) {
+      const h = Math.floor(diffSec / 3600);
+      const m = Math.floor((diffSec % 3600) / 60);
+      return m > 0 ? `${h}h ${m}m ago` : `${h}h ago`;
+    }
+    const days = Math.floor(diffSec / 86400);
+    return `${days}d ago`;
+  }
+
+  function updateFreshnessIndicators() {
+    const hdr = document.getElementById('header-freshness');
+    const sec = document.getElementById('section-freshness');
+    const dot = document.getElementById('freshness-dot');
+    const bar = document.getElementById('section-accent-bar');
+
+    if (latestDataTimestampMs === null || isNaN(latestDataTimestampMs)) {
+      const waitingHtml = '<span class="fresh-state">waiting</span> <span class="fresh-ago">&middot; &mdash;</span>';
+      if (hdr) hdr.innerHTML = waitingHtml;
+      if (sec) sec.innerHTML = waitingHtml;
+      if (dot) dot.className = 'dot dot-warn';
+      return;
+    }
+
+    // Dihitung langsung dari selisih waktu sekarang terhadap timestamp received_at dari PostgreSQL/WS
+    // sehingga tidak ter-reset ke 0 apabila halaman di-refresh.
+    const diffSec = Math.max(0, Math.floor((Date.now() - latestDataTimestampMs) / 1000));
+    const agoText = formatTimeAgo(diffSec);
+
+    let statusText = 'live';
+    let stateClass = 'is-live';
+    let dotClass = 'dot dot-ok pulse-dot';
+    let barColor = 'var(--status-ok)';
+
+    if (diffSec > 120) {
+      statusText = 'offline';
+      stateClass = 'is-offline';
+      dotClass = 'dot dot-crit';
+      barColor = 'var(--status-crit)';
+    } else if (diffSec > 25) {
+      statusText = 'stale';
+      stateClass = 'is-stale';
+      dotClass = 'dot dot-warn';
+      barColor = 'var(--status-warn)';
+    }
+
+    const html = `<span class="fresh-state ${stateClass}">${statusText}</span> <span class="fresh-ago">&middot; ${agoText}</span>`;
+    if (hdr) hdr.innerHTML = html;
+    if (sec) sec.innerHTML = html;
+    if (dot) dot.className = dotClass;
+    if (bar) bar.style.background = barColor;
+  }
+
   function updateClock() {
     const el = document.getElementById('live-clock');
     if (el) el.innerText = new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false }) + ' WIB';
+    updateFreshnessIndicators();
   }
 
   window.addEventListener('DOMContentLoaded', async () => {
