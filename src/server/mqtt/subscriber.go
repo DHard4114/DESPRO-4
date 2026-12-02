@@ -26,11 +26,22 @@ func SubscribeToTelemetry(cfg *config.AppConfig, pipeline *etl.Pipeline) (paho.C
 	opts.SetCleanSession(false)
 
 	// MUTLAK: Handler ini DILARANG memproses JSON.
-	// Tugasnya hanya mendorong raw byte ke channel InStream.
+	// Tugasnya hanya mendorong raw byte telemetri ke channel InStream.
 	opts.SetDefaultPublishHandler(func(client paho.Client, msg paho.Message) {
-		if strings.HasSuffix(msg.Topic(), "/status") && string(msg.Payload()) == "ONLINE" {
-			// Jika Gateway Online, suntikkan waktu server saat ini ke RTC Gateway
-			client.Publish("esos/gateway_01/time_sync", 1, false, fmt.Sprintf("%d", time.Now().Unix()))
+		if strings.HasSuffix(msg.Topic(), "/status") {
+			statusPayload := strings.TrimSpace(string(msg.Payload()))
+			if strings.EqualFold(statusPayload, "ONLINE") {
+				// Jika Gateway Online, suntikkan waktu server saat ini ke RTC Gateway
+				client.Publish("esos/gateway_01/time_sync", 1, false, fmt.Sprintf("%d", time.Now().Unix()))
+				log.Printf("MQTT Status: %s -> ONLINE (time_sync dikirim)", msg.Topic())
+			} else {
+				log.Printf("MQTT Status: %s -> %s", msg.Topic(), statusPayload)
+			}
+			return
+		}
+
+		// Hanya teruskan pesan telemetri JSON ke ETL Pipeline
+		if !strings.HasSuffix(msg.Topic(), "/telemetry") {
 			return
 		}
 

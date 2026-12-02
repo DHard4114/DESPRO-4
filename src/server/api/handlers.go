@@ -246,15 +246,24 @@ func (api *API) PostActuatorCommand(w http.ResponseWriter, r *http.Request) {
 		"parameter":  fwParam,
 	})
 
+	actionLabel := "Buka Kunci"
+	if fwCmdID == 1 {
+		actionLabel = "Kunci Pintu"
+	} else if fwCmdID == 3 {
+		actionLabel = "Uji Siklus Servo"
+	} else if fwCmdID == 4 {
+		actionLabel = "Atur Sudut Servo"
+	}
+
 	mqttStatus := "PENDING"
-	respMsg := fmt.Sprintf("Perintah tersimpan di PostgreSQL (PENDING), broker MQTT belum siap (%s).", mqttTopic)
+	respMsg := fmt.Sprintf("Perintah %s (%d°) tersimpan di database, broker MQTT belum siap.", actionLabel, fwParam)
 
 	if api.MQTTClient != nil && api.MQTTClient.IsConnected() {
 		tok := api.MQTTClient.Publish(mqttTopic, 1, false, mqttBody)
 		if tok.WaitTimeout(3*time.Second) && tok.Error() == nil {
 			mqttStatus = "SENT"
 			_, _ = api.DBPool.Exec(ctx, "UPDATE actuation_commands SET status = 'SENT' WHERE command_id = $1", commandID)
-			respMsg = fmt.Sprintf("Perintah CMD=%d (%d°) dikirim ke MQTT (%s). Menunggu jendela RX LoRa Node %s.", fwCmdID, fwParam, mqttTopic, payload.NodeCode)
+			respMsg = fmt.Sprintf("Perintah %s (%d°) terkirim ke Gateway — servo %s bergerak pada siklus berikutnya.", actionLabel, fwParam, payload.NodeCode)
 			log.Printf("[ACTUATOR MQTT TX] Topic=%s | Payload=%s | CommandID=%s", mqttTopic, string(mqttBody), commandID.String())
 		} else {
 			log.Printf("[ACTUATOR MQTT ERROR] Gagal publish ke %s: %v", mqttTopic, tok.Error())
