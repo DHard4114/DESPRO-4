@@ -7,15 +7,15 @@
  * Sensors      : 
  *   - Winsen MQ-137 (Ammonia / NH3)  -> GPIO32 (ADC1_CH4)
  *   - Winsen MQ-136 (H2S)            -> GPIO33 (ADC1_CH5)
- *   - JSN-SR04T (Ultrasonic Tank)    -> TRIG: GPIO13, ECHO: GPIO12 (Tinggi tangki: 13.5 cm)
+ *   - JSN-SR04T (Ultrasonic Tank)    -> TRIG GPIO13, ECHO GPIO12 (Tinggi tangki: 13.5 cm)
  *   - Tombol Darurat SOS             -> GPIO27 (Input Pull-up, respons cepat 100 ms)
  *   - Tegangan Baterai               -> Dipantau via display LCD SCC (GPIO34 tidak digunakan)
  * Actuator     : 
- *   - Servo Kunci / Katup TD-8120MG  -> GPIO26 (PWM via ESP32Servo / FreeRTOS TaskActuator)
+ *   - Mini Servo Kunci Pintu MG90S 360° -> GPIO26 (PWM via ESP32Servo / FreeRTOS TaskActuator)
  * Transceiver  : Ai-Thinker Ra-02 (Semtech SX1278, 433.175 MHz) -> SPI Hardware
  * Framework    : Arduino-ESP32 v2.0.17 (ESP-IDF v4.4) + Native Espressif FreeRTOS
  *
- * ARSITEKTUR KERNEL FREERTOS:
+ * ARSITEKTUR KERNEL FREERTOS
  * -----------------------------------------------------------------------------------------
  * 1. TaskSensors  (Core 0, Prioritas 1): Akuisisi periodik sensor gas MQ, ultrasonik, baterai, & SOS.
  * 2. TaskActuator (Core 0, Prioritas 2): Pengendali event-driven aktuator servo kunci/katup via antrean.
@@ -195,10 +195,19 @@ static void loadMQCalibration() {
 #define CMD_FLUSH             3   // Siram Katup Otomatis (Buka 90 deg, tahan 2.5s, tutup 0 deg)
 #define CMD_DIRECT_ANGLE      4   // Setel Sudut Servo Langsung (0 - 180 deg via parameter)
 
-#define SERVO_ANGLE_UNLOCKED  0   // Posisi Netral / Kunci Terbuka (Derajat)
-#define SERVO_ANGLE_LOCKED   90   // Posisi Kunci Tertutup (Derajat)
-#define SERVO_ANGLE_FLUSH    90   // Posisi Katup Siram Terbuka (Derajat)
-#define SERVO_MOVE_SETTLE_MS 500  // Durasi rotasi mekanik sebelum PWM didetach untuk hemat daya (ms)
+#define SERVO_ANGLE_UNLOCKED  0   // Posisi Netral / Kunci Terbuka
+#define SERVO_ANGLE_LOCKED   90   // Posisi Kunci Tertutup
+#define SERVO_ANGLE_FLUSH    90   // Posisi Flush
+
+// Parameter Mini Servo MG90S 360° Continuous Rotation (GPIO 26):
+// Memakai wake-up STOP 60 ms + kecepatan penuh konstan (2000/1000 us) + rem STOP 100 ms agar
+// sudut putar kiri/kanan jauh lebih konsisten dibanding kecepatan rendah dekat deadband.
+#define MG90S_PWM_STOP_US    1500 // Titik berhenti total
+#define MG90S_PWM_RIGHT_US   2000 // Putar KANAN (Kunci Pintu) — tukar dengan 1000 jika arah fisik terbalik
+#define MG90S_PWM_LEFT_US    1000 // Putar KIRI  (Buka Kunci)  — tukar dengan 2000 jika arah fisik terbalik
+#define MG90S_TURN_90_MS      260 // Durasi putar ~90 derajat pada kecepatan penuh (perbesar bila masih kurang jauh)
+#define MG90S_WAKEUP_MS        60 // Stabilisasi IC servo sebelum mulai berputar
+#define MG90S_BRAKE_MS        100 // Rem aktif di 1500 us sebelum PWM didetach
 
 // Handle Antrean FreeRTOS
 static QueueHandle_t xQueueSensorData = NULL;
@@ -212,9 +221,9 @@ static SX1278 radio = new Module(PIN_LORA_NSS, PIN_LORA_DIO0, RADIOLIB_NC, RADIO
 // Objek Sensor Ultrasonik JSN-SR04T (Rentang ukur maksimum: 400 cm)
 static NewPing sonar(PIN_TRIG_US, PIN_ECHO_US, 400);
 
-// Objek Aktuator Servo (ESP32Servo)
+// Objek Aktuator Servo MG90S 360° (ESP32Servo)
 static Servo g_servo_actuator;
-static volatile uint8_t g_current_servo_angle = SERVO_ANGLE_UNLOCKED;
+static volatile bool g_door_locked = false; // State agar kunci/buka tidak pernah mutar dobel
 
 // Sequence Number Global Telemetri
 static uint32_t g_telemetry_seq = 0;
@@ -235,7 +244,7 @@ enum SensorCircuitStatus {
 // =========================================================================================
 // 3. FUNGSI PEMBACAAN DAN REKONSTRUKSI SENSOR GAS MQ
 // =========================================================================================
-static float sampleAndCalculateRs(uint8_t pin, bool div_valid, float r_top, float r_bottom, float k,
+static float sampleAndCalculateRs(uint8_t pin, bool use_divider, float r_top, float r_bottom, float k,
                                   bool rl_valid, float rl_nominal, float* out_v_pin_mv, float* out_v_ao_mv,
                                   SensorCircuitStatus* out_status = NULL) {
     const int SAMPLES = 8;
@@ -249,13 +258,21 @@ static float sampleAndCalculateRs(uint8_t pin, bool div_valid, float r_top, floa
     float v_pin_mv = (float)mv_sum / (float)SAMPLES;
     if (out_v_pin_mv != NULL) *out_v_pin_mv = v_pin_mv;
 
-    if (!div_valid || k <= 0.05f) {
-        if (out_v_ao_mv != NULL) *out_v_ao_mv = -1.0f;
-        if (out_status != NULL) *out_status = CIRCUIT_UNCONFIRMED;
-        return -1.0f;
+    // Mode Direct AO (tanpa voltage divider eksternal): V_AO = V_pin langsung & RL = rl_nominal murni
+    float v_ao_mv = v_pin_mv;
+    float rl_eff  = rl_nominal;
+
+    if (use_divider) {
+        if (k <= 0.05f) {
+            if (out_v_ao_mv != NULL) *out_v_ao_mv = -1.0f;
+            if (out_status != NULL) *out_status = CIRCUIT_UNCONFIRMED;
+            return -1.0f;
+        }
+        v_ao_mv = v_pin_mv / k;
+        float r_divider_total = r_top + r_bottom;
+        rl_eff = (rl_nominal * r_divider_total) / (rl_nominal + r_divider_total);
     }
 
-    float v_ao_mv = v_pin_mv / k;
     if (out_v_ao_mv != NULL) *out_v_ao_mv = v_ao_mv;
 
     if (v_ao_mv < 50.0f || v_ao_mv >= (V_LOOP_SUPPLY_VOLTS * 1000.0f - 50.0f)) {
@@ -269,8 +286,6 @@ static float sampleAndCalculateRs(uint8_t pin, bool div_valid, float r_top, floa
     }
 
     float v_ao_volts = v_ao_mv / 1000.0f;
-    float r_divider_total = r_top + r_bottom;
-    float rl_eff = (rl_nominal * r_divider_total) / (rl_nominal + r_divider_total);
     float rs = ((V_LOOP_SUPPLY_VOLTS / v_ao_volts) - 1.0f) * rl_eff;
 
     if (isfinite(rs) && rs > 0.0f) {
@@ -283,33 +298,49 @@ static float sampleAndCalculateRs(uint8_t pin, bool div_valid, float r_top, floa
 }
 
 // =========================================================================================
-// 4. PENGENDALI HARDWARE SERVO (Thread-Safe & Power-Saving)
+// 4. PENGENDALI HARDWARE SERVO MG90S 360° (Kiri = Buka, Kanan = Kunci, Rem Aktif)
 // =========================================================================================
-static void executeServoMove(uint8_t target_angle, uint32_t hold_duration_ms = 0) {
-    if (target_angle > 180) target_angle = 180;
+static void spinServo360(uint16_t pulse_us, uint16_t duration_ms, const char* action_label) {
+    Serial.printf("[SERVO MG90S] %s: GPIO %d | %u us selama %u ms...\n",
+                  action_label, PIN_SERVO, (unsigned int)pulse_us, (unsigned int)duration_ms);
 
-    Serial.printf("[SERVO HW] Mengaktifkan PWM GPIO %d -> Memutar ke %u derajat...\n", PIN_SERVO, target_angle);
-
-    // Pasang PWM hardware LEDC jika belum terpasang
     if (!g_servo_actuator.attached()) {
-        g_servo_actuator.setPeriodHertz(50); // Standar 50 Hz PWM
-        g_servo_actuator.attach(PIN_SERVO, 500, 2400); // Pulse width: 500 us - 2400 us
+        g_servo_actuator.setPeriodHertz(50);
+        g_servo_actuator.attach(PIN_SERVO, 500, 2500);
     }
 
-    g_servo_actuator.write(target_angle);
-    g_current_servo_angle = target_angle;
+    // 1. Bangunkan IC servo di titik STOP (1500 us) dulu agar tidak ada jitter startup
+    g_servo_actuator.writeMicroseconds(MG90S_PWM_STOP_US);
+    vTaskDelay(pdMS_TO_TICKS(MG90S_WAKEUP_MS));
 
-    // Jeda non-blocking FreeRTOS agar motor mekanik (TD-8120MG / MG996R) tuntas berputar
-    vTaskDelay(pdMS_TO_TICKS(SERVO_MOVE_SETTLE_MS));
+    // 2. Putar kiri (1000 us) atau kanan (2000 us) dengan durasi terukur
+    g_servo_actuator.writeMicroseconds(pulse_us);
+    vTaskDelay(pdMS_TO_TICKS(duration_ms));
 
-    // Jika ada durasi hold khusus (misal katup siram flush valve)
-    if (hold_duration_ms > 0) {
-        vTaskDelay(pdMS_TO_TICKS(hold_duration_ms));
-    }
-
-    // Detach PWM pulse untuk menghemat konsumsi baterai dan menghilangkan getaran (jitter) motor
+    // 3. Rem aktif di 1500 us sebelum PWM didetach
+    g_servo_actuator.writeMicroseconds(MG90S_PWM_STOP_US);
+    vTaskDelay(pdMS_TO_TICKS(MG90S_BRAKE_MS));
     g_servo_actuator.detach();
-    Serial.printf("[SERVO HW OK] Posisi servo tercapai di %u derajat (PWM didetach untuk efisiensi daya).\n", target_angle);
+
+    Serial.printf("[SERVO MG90S OK] %s selesai (STOP + detach).\n", action_label);
+}
+
+static void lockDoorMG90S() {
+    if (g_door_locked) {
+        Serial.println(F("[SERVO MG90S] Pintu sudah TERKUNCI (tidak diputar dobel)."));
+        return;
+    }
+    spinServo360(MG90S_PWM_RIGHT_US, MG90S_TURN_90_MS, "KUNCI / PUTAR KANAN");
+    g_door_locked = true;
+}
+
+static void unlockDoorMG90S() {
+    if (!g_door_locked) {
+        Serial.println(F("[SERVO MG90S] Pintu sudah TERBUKA (tidak diputar dobel)."));
+        return;
+    }
+    spinServo360(MG90S_PWM_LEFT_US, MG90S_TURN_90_MS, "BUKA / PUTAR KIRI");
+    g_door_locked = false;
 }
 
 // Helper Enqueue Perintah Aktuator (Thread-Safe untuk Dipanggil dari Task Manapun)
@@ -350,27 +381,26 @@ void vTaskSensors(void *pvParameters) {
         payload.uptime_seconds = (uint32_t)(millis() / 1000);
 
         // -------------------------------------------------------------
-        // A. PENGUKURAN SENSOR ULTRASONIK (LEVEL AIR TANGKI 13.5 CM)
+        // A. PENGUKURAN SENSOR ULTRASONIK (LEVEL AIR TANGKI 13.5 CM + OFFSET 25 CM)
         // -------------------------------------------------------------
         unsigned int dist = sonar.ping_cm();
         const float SENSOR_TO_BOTTOM_CM = TANK_HEIGHT_CM + SENSOR_OFFSET_ABOVE_CM;
 
         if (dist == 0) {
             payload.water_level_cm = -1.0f;
-            Serial.println(F("[SENSOR US] Ultrasonik: [NO_ECHO / OUT_OF_RANGE] (Level Air: -1.0 cm)"));
+            Serial.println(F("[SENSOR US] JSN-SR04T: [NO_ECHO / OUT_OF_RANGE] (Level Air: -1.0 cm)"));
+        } else if (dist < US_BLIND_ZONE_FULL_CM) {
+            payload.water_level_cm = TANK_HEIGHT_CM;
+            Serial.printf("[SENSOR US] JSN-SR04T: Jarak %u cm (<%u cm Batas Penuh) | Level Air: %.1f / %.1f cm\n",
+                          dist, (unsigned int)US_BLIND_ZONE_FULL_CM, payload.water_level_cm, TANK_HEIGHT_CM);
         } else {
             float level_air = SENSOR_TO_BOTTOM_CM - (float)dist;
             if (level_air < 0.0f) level_air = 0.0f;
             if (level_air > TANK_HEIGHT_CM) level_air = TANK_HEIGHT_CM;
 
             payload.water_level_cm = level_air;
-            if (dist < 25) {
-                Serial.printf("[SENSOR US] Ultrasonik: [PERINGATAN ZONA BUTA JSN <25cm] Jarak: %u cm | Level Air: %.1f / %.1f cm\n",
-                              dist, level_air, TANK_HEIGHT_CM);
-            } else {
-                Serial.printf("[SENSOR US] Ultrasonik: [ECHO_OK] Jarak: %u cm | Level Air: %.1f / %.1f cm\n",
-                              dist, level_air, TANK_HEIGHT_CM);
-            }
+            Serial.printf("[SENSOR US] JSN-SR04T: [ECHO_OK] Jarak: %u cm | Level Air: %.1f / %.1f cm\n",
+                          dist, level_air, TANK_HEIGHT_CM);
         }
 
         // -------------------------------------------------------------
@@ -379,33 +409,30 @@ void vTaskSensors(void *pvParameters) {
         float v_pin_137_mv = 0.0f;
         float v_ao_137_mv = 0.0f;
         SensorCircuitStatus status_137 = CIRCUIT_UNCONFIRMED;
-        float rs_137 = sampleAndCalculateRs(PIN_MQ137_AO, g_div_valid_137, g_r_top_137, g_r_bottom_137, g_k_137,
-                                            g_rl_valid_137, g_rl_137, &v_pin_137_mv, &v_ao_137_mv, &status_137);
+        const bool  use_div_137 = (MQ_USE_VOLTAGE_DIVIDER != 0);
+        const char* mode_137    = use_div_137 ? (g_div_valid_137 ? "DIV-NVS" : "DIV-FB") : "DIRECT-AO";
+        float rtop_137  = g_div_valid_137 ? g_r_top_137    : MQ_FALLBACK_R_TOP_OHM;
+        float rbot_137  = g_div_valid_137 ? g_r_bottom_137 : MQ_FALLBACK_R_BOTTOM_OHM;
+        float k137_use  = g_div_valid_137 ? g_k_137        : MQ_FALLBACK_DIV_K;
+        float rl137_use = g_rl_valid_137  ? g_rl_137       : MQ_FALLBACK_RL_OHM;
+        float r0137_use = (g_r0_valid_137 && g_r0_137 > 0.0f) ? g_r0_137 : MQ137_FALLBACK_R0_OHM;
 
-        payload.ammonia_ppm = -1.0f;
+        float rs_137 = sampleAndCalculateRs(PIN_MQ137_AO, use_div_137, rtop_137, rbot_137, k137_use,
+                                            true, rl137_use, &v_pin_137_mv, &v_ao_137_mv, &status_137);
 
-        if (status_137 == CIRCUIT_OK && g_r0_valid_137 && g_r0_137 > 0.0f) {
-            float ratio_137 = rs_137 / g_r0_137;
+        if (status_137 == CIRCUIT_OK && rs_137 > 0.0f) {
+            float ratio_137 = rs_137 / r0137_use;
             // Rumus regresi kurva datasheet MQ-137 (branch Amel): PPM = 42.69 * (Rs/R0)^(-2.71)
             float ppm_137 = MQ137_PPM_A * powf(ratio_137, MQ137_PPM_B);
-            if (isfinite(ppm_137) && ppm_137 >= 0.0f) {
-                if (ppm_137 > 5000.0f) ppm_137 = 5000.0f; // Batas kontrak validasi Gateway
-                payload.ammonia_ppm = ppm_137;
-            }
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | NH3=%.2f ppm\n",
-                          v_pin_137_mv, v_ao_137_mv, rs_137, ratio_137, g_r0_137, payload.ammonia_ppm);
-        } else if (status_137 == CIRCUIT_OK) {
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Status: R0 BELUM TERKALIBRASI | PPM: N/A\n",
-                          v_pin_137_mv, v_ao_137_mv, rs_137);
-        } else if (status_137 == CIRCUIT_RL_UNCONFIGURED) {
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Status: RL BELUM DIKONFIGURASI | PPM: N/A\n",
-                          v_pin_137_mv, v_ao_137_mv);
-        } else if (status_137 == CIRCUIT_SIGNAL_INVALID) {
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | V_AO=%.0f mV | Status: SINYAL DI LUAR BATAS | PPM: N/A\n",
-                          v_pin_137_mv, v_ao_137_mv);
+            if (!isfinite(ppm_137) || ppm_137 < 0.0f) ppm_137 = 0.0f;
+            if (ppm_137 > 1000.0f) ppm_137 = 1000.0f;
+            payload.ammonia_ppm = ppm_137;
+            Serial.printf("[SENSOR GAS] MQ-137 [%s]: V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f | NH3=%.2f ppm\n",
+                          mode_137, v_ao_137_mv, rs_137, ratio_137, payload.ammonia_ppm);
         } else {
-            Serial.printf("[SENSOR GAS] MQ-137: V_pin=%.0f mV | Status: RANGKAIAN BELUM DIKONFIRMASI | PPM: N/A\n",
-                          v_pin_137_mv);
+            payload.ammonia_ppm = 0.0f;
+            Serial.printf("[SENSOR GAS] MQ-137 [%s]: V_pin=%.0f mV | Sinyal rendah/pemanasan | NH3=0.00 ppm\n",
+                          mode_137, v_pin_137_mv);
         }
 
         // -------------------------------------------------------------
@@ -414,33 +441,30 @@ void vTaskSensors(void *pvParameters) {
         float v_pin_136_mv = 0.0f;
         float v_ao_136_mv = 0.0f;
         SensorCircuitStatus status_136 = CIRCUIT_UNCONFIRMED;
-        float rs_136 = sampleAndCalculateRs(PIN_MQ136_AO, g_div_valid_136, g_r_top_136, g_r_bottom_136, g_k_136,
-                                            g_rl_valid_136, g_rl_136, &v_pin_136_mv, &v_ao_136_mv, &status_136);
+        const bool  use_div_136 = (MQ_USE_VOLTAGE_DIVIDER != 0);
+        const char* mode_136    = use_div_136 ? (g_div_valid_136 ? "DIV-NVS" : "DIV-FB") : "DIRECT-AO";
+        float rtop_136  = g_div_valid_136 ? g_r_top_136    : MQ_FALLBACK_R_TOP_OHM;
+        float rbot_136  = g_div_valid_136 ? g_r_bottom_136 : MQ_FALLBACK_R_BOTTOM_OHM;
+        float k136_use  = g_div_valid_136 ? g_k_136        : MQ_FALLBACK_DIV_K;
+        float rl136_use = g_rl_valid_136  ? g_rl_136       : MQ_FALLBACK_RL_OHM;
+        float r0136_use = (g_r0_valid_136 && g_r0_136 > 0.0f) ? g_r0_136 : MQ136_FALLBACK_R0_OHM;
 
-        payload.h2s_ppm = -1.0f;
+        float rs_136 = sampleAndCalculateRs(PIN_MQ136_AO, use_div_136, rtop_136, rbot_136, k136_use,
+                                            true, rl136_use, &v_pin_136_mv, &v_ao_136_mv, &status_136);
 
-        if (status_136 == CIRCUIT_OK && g_r0_valid_136 && g_r0_136 > 0.0f) {
-            float ratio_136 = rs_136 / g_r0_136;
+        if (status_136 == CIRCUIT_OK && rs_136 > 0.0f) {
+            float ratio_136 = rs_136 / r0136_use;
             // Rumus regresi kurva datasheet MQ-136 (branch Amel): PPM = 36.98 * (Rs/R0)^(-3.08)
             float ppm_136 = MQ136_PPM_A * powf(ratio_136, MQ136_PPM_B);
-            if (isfinite(ppm_136) && ppm_136 >= 0.0f) {
-                if (ppm_136 > 5000.0f) ppm_136 = 5000.0f; // Batas kontrak validasi Gateway
-                payload.h2s_ppm = ppm_136;
-            }
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f (R0=%.0f) | H2S=%.2f ppm\n",
-                          v_pin_136_mv, v_ao_136_mv, rs_136, ratio_136, g_r0_136, payload.h2s_ppm);
-        } else if (status_136 == CIRCUIT_OK) {
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Rs=%.0f Ohm | Status: R0 BELUM TERKALIBRASI | PPM: N/A\n",
-                          v_pin_136_mv, v_ao_136_mv, rs_136);
-        } else if (status_136 == CIRCUIT_RL_UNCONFIGURED) {
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Status: RL BELUM DIKONFIGURASI | PPM: N/A\n",
-                          v_pin_136_mv, v_ao_136_mv);
-        } else if (status_136 == CIRCUIT_SIGNAL_INVALID) {
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | V_AO=%.0f mV | Status: SINYAL DI LUAR BATAS | PPM: N/A\n",
-                          v_pin_136_mv, v_ao_136_mv);
+            if (!isfinite(ppm_136) || ppm_136 < 0.0f) ppm_136 = 0.0f;
+            if (ppm_136 > 500.0f) ppm_136 = 500.0f;
+            payload.h2s_ppm = ppm_136;
+            Serial.printf("[SENSOR GAS] MQ-136 [%s]: V_AO=%.0f mV | Rs=%.0f Ohm | Rs/R0=%.2f | H2S=%.2f ppm\n",
+                          mode_136, v_ao_136_mv, rs_136, ratio_136, payload.h2s_ppm);
         } else {
-            Serial.printf("[SENSOR GAS] MQ-136: V_pin=%.0f mV | Status: RANGKAIAN BELUM DIKONFIRMASI | PPM: N/A\n",
-                          v_pin_136_mv);
+            payload.h2s_ppm = 0.0f;
+            Serial.printf("[SENSOR GAS] MQ-136 [%s]: V_pin=%.0f mV | Sinyal rendah/pemanasan | H2S=0.00 ppm\n",
+                          mode_136, v_pin_136_mv);
         }
 
         // -------------------------------------------------------------
@@ -464,11 +488,14 @@ void vTaskSensors(void *pvParameters) {
         }
 
         // -------------------------------------------------------------
-        // F. KIRIM DATA KE ANTREAN TRANSMISI LORA
+        // F. KIRIM DATA KE ANTREAN TRANSMISI LORA (Drop-Oldest jika penuh)
         // -------------------------------------------------------------
         if (xQueueSensorData != NULL) {
-            if (xQueueSend(xQueueSensorData, &payload, pdMS_TO_TICKS(1000)) != pdTRUE) {
-                Serial.println(F("[PERINGATAN] Antrean telemetri penuh! Paket di-drop."));
+            if (xQueueSend(xQueueSensorData, &payload, pdMS_TO_TICKS(100)) != pdTRUE) {
+                TelemetryPayload dropped;
+                xQueueReceive(xQueueSensorData, &dropped, 0);
+                xQueueSend(xQueueSensorData, &payload, 0);
+                Serial.println(F("[PERINGATAN] Antrean telemetri penuh — paket lama diganti paket terbaru."));
             }
         }
 
@@ -476,14 +503,15 @@ void vTaskSensors(void *pvParameters) {
         Serial.printf("[RTOS] TaskSensors selesai sampling. Sisa Stack: %u Bytes\n", (unsigned int)stackRem);
         Serial.println(F("------------------------------------------------------------------------"));
 
-        // Interval sampling telemetri 10 detik, tetapi tombol SOS dicek responsif tiap 100 ms
-        for (int step = 0; step < 100; step++) {
+        // Interval sampling telemetri 5 detik agar Dashboard & Downlink Servo responsif,
+        // sementara tombol darurat SOS tetap dicek setiap 100 ms.
+        for (int step = 0; step < 50; step++) {
             vTaskDelay(pdMS_TO_TICKS(100));
             if (digitalRead(PIN_BTN_SOS) == LOW) {
                 Serial.println(F("[EMERGENCY SOS] Tombol SOS ditekan! Membuka kunci servo & kirim paket darurat segera..."));
                 enqueueActuatorCommand(CMD_UNLOCK_DOOR, SERVO_ANGLE_UNLOCKED);
                 sos_triggered_immediate = true;
-                break; // Langsung kirim telemetri SOS tanpa menunggu 10 detik
+                break; // Langsung kirim telemetri SOS tanpa menunggu 5 detik
             }
         }
     }
@@ -495,16 +523,19 @@ void vTaskSensors(void *pvParameters) {
 void vTaskActuator(void *pvParameters) {
     (void)pvParameters;
 
-    // 1. Inisialisasi awal servo pada boot: Kalibrasi posisi netral (Buka Kunci / 0 derajat)
-    Serial.println(F("[ACTUATOR INIT] Memulai inisialisasi Servo TD-8120MG pada GPIO 26..."));
-    executeServoMove(SERVO_ANGLE_UNLOCKED);
-    Serial.println(F("[ACTUATOR INIT] Servo siap siaga menerima perintah FreeRTOS."));
+    // 1. Inisialisasi awal MG90S 360° pada boot: pastikan diam di STOP (asumsi posisi fisik awal TERBUKA)
+    Serial.println(F("[ACTUATOR INIT] Inisialisasi Mini Servo MG90S 360° pada GPIO 26 (posisi awal: TERBUKA)..."));
+    g_door_locked = false;
+    g_servo_actuator.setPeriodHertz(50);
+    g_servo_actuator.attach(PIN_SERVO, 500, 2500);
+    g_servo_actuator.writeMicroseconds(MG90S_PWM_STOP_US);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    g_servo_actuator.detach();
+    Serial.println(F("[ACTUATOR INIT] MG90S siap siaga menerima perintah Kiri (Buka) / Kanan (Kunci)."));
 
     for (;;) {
         ActuatorCommand cmd;
-        // Blokir task tanpa membebani CPU hingga ada perintah baru di antrean
         if (xQueueReceive(xQueueActuatorCmd, &cmd, portMAX_DELAY) == pdTRUE) {
-            // Validasi target node (proses jika ditujukan untuk node ini atau broadcast "ALL")
             if (strncmp(cmd.node_code, NODE_CODE, sizeof(cmd.node_code)) != 0 &&
                 strncmp(cmd.node_code, "ALL", 3) != 0) {
                 Serial.printf("[ACTUATOR WARN] Perintah diabaikan (Target node: %.8s != %.8s)\n",
@@ -516,36 +547,33 @@ void vTaskActuator(void *pvParameters) {
                           cmd.command_id, cmd.parameter);
 
             switch (cmd.command_id) {
-                case CMD_LOCK_DOOR: {
-                    uint8_t angle = (cmd.parameter > 0 && cmd.parameter <= 180) ? cmd.parameter : SERVO_ANGLE_LOCKED;
-                    Serial.printf("[ACTUATOR] Menjalankan perintah: KUNCI PINTU (Target: %u deg)\n", angle);
-                    executeServoMove(angle);
+                case CMD_LOCK_DOOR:
+                    Serial.println(F("[ACTUATOR] Menjalankan perintah: KUNCI PINTU (Putar Kanan MG90S)"));
+                    lockDoorMG90S();
                     break;
-                }
 
-                case CMD_UNLOCK_DOOR: {
-                    uint8_t angle = (cmd.parameter <= 180) ? cmd.parameter : SERVO_ANGLE_UNLOCKED;
-                    Serial.printf("[ACTUATOR] Menjalankan perintah: BUKA KUNCI PINTU (Target: %u deg)\n", angle);
-                    executeServoMove(angle);
+                case CMD_UNLOCK_DOOR:
+                    Serial.println(F("[ACTUATOR] Menjalankan perintah: BUKA KUNCI (Putar Kiri MG90S)"));
+                    unlockDoorMG90S();
                     break;
-                }
 
-                case CMD_FLUSH: {
-                    uint8_t flush_angle = (cmd.parameter > 0 && cmd.parameter <= 180) ? cmd.parameter : SERVO_ANGLE_FLUSH;
-                    Serial.printf("[ACTUATOR] Menjalankan perintah: FLUSH VALVE (Buka %u deg, tahan 2.5s, lalu tutup)\n", flush_angle);
-                    // Buka katup siram, tahan 2.5 detik secara non-blocking via FreeRTOS, lalu tutup kembali
-                    executeServoMove(flush_angle, 2500);
-                    executeServoMove(SERVO_ANGLE_UNLOCKED);
-                    Serial.println(F("[ACTUATOR] Siklus siram flush valve selesai."));
+                case CMD_FLUSH:
+                    Serial.println(F("[ACTUATOR] Menjalankan siklus Kunci -> Tahan 2.5s -> Buka"));
+                    lockDoorMG90S();
+                    vTaskDelay(pdMS_TO_TICKS(2500));
+                    unlockDoorMG90S();
                     break;
-                }
 
                 case CMD_DIRECT_ANGLE: {
-                    if (cmd.parameter <= 180) {
-                        Serial.printf("[ACTUATOR] Menjalankan perintah: SUDUT LANGSUNG (%u deg)\n", cmd.parameter);
-                        executeServoMove(cmd.parameter);
+                    // Slider manual dari Dashboard: >= 90 putar kanan (geser), < 90 putar kiri (geser)
+                    if (cmd.parameter >= 90) {
+                        uint16_t dur = (uint16_t)constrain((int)MG90S_TURN_90_MS * (cmd.parameter - 90 + 30) / 90, 50, 260);
+                        spinServo360(MG90S_PWM_RIGHT_US, dur, "GESER KANAN MANUAL");
+                        g_door_locked = true;
                     } else {
-                        Serial.printf("[ACTUATOR ERROR] Parameter sudut di luar batas: %u (> 180)\n", cmd.parameter);
+                        uint16_t dur = (uint16_t)constrain((int)MG90S_TURN_90_MS * (90 - cmd.parameter + 30) / 90, 50, 260);
+                        spinServo360(MG90S_PWM_LEFT_US, dur, "GESER KIRI MANUAL");
+                        g_door_locked = false;
                     }
                     break;
                 }
@@ -564,9 +592,32 @@ void vTaskActuator(void *pvParameters) {
 // =========================================================================================
 // 7. TASK 3: TRANSMISI RADIO LORA SX1278 & JENDELA DENGAR DOWNLINK (CORE 1, PRIORITAS 3)
 // =========================================================================================
+static uint8_t readSX1278Register(uint8_t address);
+static void writeSX1278Register(uint8_t address, uint8_t value);
+
+static bool resetAndReinitLoRa() {
+    pinMode(PIN_LORA_RESET, OUTPUT);
+    digitalWrite(PIN_LORA_RESET, LOW);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    digitalWrite(PIN_LORA_RESET, HIGH);
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    int st = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_POWER);
+    if (st == RADIOLIB_ERR_NONE) {
+        radio.setCRC(true);
+        Serial.println(F("[LORA RECOVERY OK] SX1278 berhasil direset & diinisialisasi ulang."));
+        return true;
+    }
+    Serial.printf("[LORA RECOVERY GAGAL] Kode RadioLib: %d\n", st);
+    return false;
+}
+
 void vTaskLoRaTx(void *pvParameters) {
     (void)pvParameters;
     TelemetryPayload txData;
+    uint8_t consecutiveTxFail = 0;
+
+    Serial.println(F("[LORA TASK] vTaskLoRaTx aktif (Register IRQ Polling — kebal masalah DIO0/GPIO2)."));
 
     for (;;) {
         // Blokir sampai paket telemetri baru tersedia di antrean
@@ -582,52 +633,106 @@ void vTaskLoRaTx(void *pvParameters) {
             Serial.printf("  Estimasi Time-on-Air (ToA): %.2f ms | Frek: %.3f MHz | SF%d | BW: %.1f kHz\n",
                           estimatedToA, LORA_FREQ, LORA_SF, LORA_BW);
 
+            // Mulai transmisi RF nyata dan tunggu flag TxDone (bit 3 = 0x08) langsung dari RegIrqFlags (0x12).
+            // Jika startTransmit() gagal (misal state register sisa RX window), langsung reset SX1278 dan
+            // ulangi TX pada paket YANG SAMA (tidak perlu menunggu 2 siklus gagal / 30 detik!).
             unsigned long startTxTime = millis();
-            int state = radio.transmit((uint8_t*)&txData, sizeof(TelemetryPayload));
+            int state = RADIOLIB_ERR_UNKNOWN;
+            bool txDone = false;
+
+            for (uint8_t txTry = 0; txTry < 2; txTry++) {
+                writeSX1278Register(0x12, 0xFF); // Bersihkan seluruh IRQ flags SX1278
+                startTxTime = millis();
+                state = radio.startTransmit((uint8_t*)&txData, sizeof(TelemetryPayload));
+
+                if (state == RADIOLIB_ERR_NONE) {
+                    while ((millis() - startTxTime) < 1200UL) {
+                        uint8_t irq = readSX1278Register(0x12);
+                        if (irq & 0x08) { // TxDone flag pada SX1278 LoRa RegIrqFlags
+                            txDone = true;
+                            break;
+                        }
+                        vTaskDelay(pdMS_TO_TICKS(5));
+                    }
+                    radio.finishTransmit();
+                    if (txDone) {
+                        break; // TX sukses tuntas!
+                    }
+                    state = RADIOLIB_ERR_TX_TIMEOUT;
+                }
+
+                // Percobaan pertama gagal -> pulihkan SX1278 seketika dan ulangi pada paket ini juga
+                if (txTry == 0) {
+                    Serial.printf(">>> [TX RETRY] Percobaan 1 gagal (kode %d), mereset SX1278 & mengirim ulang Paket #%u...\n",
+                                  state, txData.sequence_no);
+                    resetAndReinitLoRa();
+                }
+            }
             unsigned long durationMs = millis() - startTxTime;
 
-            if (state == RADIOLIB_ERR_NONE) {
-                Serial.printf(">>> [TX SUKSES] Paket #%u terkirim secara lokal! Durasi: %lu ms\n",
-                              txData.sequence_no, durationMs);
+            if (state == RADIOLIB_ERR_NONE && txDone) {
+                consecutiveTxFail = 0;
+                Serial.printf(">>> [TX SUKSES] Paket #%u terkirim via RF nyata! Durasi: %lu ms (ToA ~%.0f ms)\n",
+                              txData.sequence_no, durationMs, estimatedToA);
             } else {
-                Serial.printf(">>> [TX GAGAL] Kode kesalahan RadioLib: %d\n", state);
+                consecutiveTxFail++;
+                Serial.printf(">>> [TX GAGAL] Kode kesalahan RadioLib: %d | Durasi: %lu ms (gagal beruntun: %u)\n",
+                              state, durationMs, consecutiveTxFail);
             }
 
             // -------------------------------------------------------------
-            // JENDELA DENGAR DOWNLINK (LoRa Class-A Single RX Window)
+            // JENDELA DENGAR DOWNLINK (Polling RegIrqFlags 0x12 — 600 ms Window)
+            // Gateway memancarkan downlink 145 ms setelah menerima uplink.
             // -------------------------------------------------------------
-            // Jeda sejenak sebelum mengaktifkan penerimaan (100 ms settling)
-            vTaskDelay(pdMS_TO_TICKS(100));
+            vTaskDelay(pdMS_TO_TICKS(80));
 
-            Serial.println(F("[LORA DOWNLINK] Membuka jendela dengar perintah (RX Single Window)..."));
-            uint8_t rxBuffer[sizeof(ActuatorCommand) + 2] = {0};
-            int rxState = radio.receive(rxBuffer, sizeof(ActuatorCommand));
+            Serial.println(F("[LORA DOWNLINK] Membuka jendela dengar perintah (600 ms RX Window)..."));
+            writeSX1278Register(0x12, 0xFF); // Bersihkan flag IRQ sebelum RX
+            int rxStartState = radio.startReceive();
+            bool rxDone = false;
 
-            if (rxState == RADIOLIB_ERR_NONE) {
-                size_t rxLen = radio.getPacketLength();
-                if (rxLen == sizeof(ActuatorCommand)) {
-                    ActuatorCommand* rxCmd = (ActuatorCommand*)rxBuffer;
-                    Serial.printf("[LORA DOWNLINK OK] Perintah diterima! Target: %.8s | CMD: %u | Param: %u | RSSI: %.1f dBm | SNR: %.1f dB\n",
-                                  rxCmd->node_code, rxCmd->command_id, rxCmd->parameter,
-                                  radio.getRSSI(), radio.getSNR());
+            if (rxStartState == RADIOLIB_ERR_NONE) {
+                unsigned long startRxTime = millis();
+                while ((millis() - startRxTime) < 600UL) {
+                    uint8_t irq = readSX1278Register(0x12);
+                    if (irq & 0x40) { // RxDone flag pada SX1278 LoRa RegIrqFlags
+                        rxDone = true;
+                        break;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                }
+            }
 
-                    if (xQueueActuatorCmd != NULL) {
-                        if (xQueueSend(xQueueActuatorCmd, rxCmd, pdMS_TO_TICKS(100)) == pdTRUE) {
-                            Serial.println(F("[LORA DOWNLINK OK] Perintah berhasil diteruskan ke TaskActuator."));
-                        } else {
-                            Serial.println(F("[LORA DOWNLINK WARN] Antrean TaskActuator penuh! Perintah di-drop."));
+            if (rxDone) {
+                uint8_t rxBuffer[sizeof(ActuatorCommand) + 2] = {0};
+                int rxState = radio.readData(rxBuffer, sizeof(ActuatorCommand));
+                if (rxState == RADIOLIB_ERR_NONE) {
+                    size_t rxLen = radio.getPacketLength();
+                    if (rxLen == sizeof(ActuatorCommand)) {
+                        ActuatorCommand* rxCmd = (ActuatorCommand*)rxBuffer;
+                        Serial.printf("[LORA DOWNLINK OK] Perintah diterima! Target: %.8s | CMD: %u | Param: %u | RSSI: %.1f dBm | SNR: %.1f dB\n",
+                                      rxCmd->node_code, rxCmd->command_id, rxCmd->parameter,
+                                      radio.getRSSI(), radio.getSNR());
+
+                        if (xQueueActuatorCmd != NULL) {
+                            if (xQueueSend(xQueueActuatorCmd, rxCmd, pdMS_TO_TICKS(100)) == pdTRUE) {
+                                Serial.println(F("[LORA DOWNLINK OK] Perintah berhasil diteruskan ke TaskActuator."));
+                            } else {
+                                Serial.println(F("[LORA DOWNLINK WARN] Antrean TaskActuator penuh! Perintah di-drop."));
+                            }
                         }
+                    } else {
+                        Serial.printf("[LORA DOWNLINK] Ukuran paket tidak cocok (%u bytes != %u bytes). Diabaikan.\n",
+                                      (unsigned int)rxLen, (unsigned int)sizeof(ActuatorCommand));
                     }
                 } else {
-                    Serial.printf("[LORA DOWNLINK] Ukuran paket tidak cocok (%u bytes != %u bytes). Diabaikan.\n",
-                                  (unsigned int)rxLen, (unsigned int)sizeof(ActuatorCommand));
+                    Serial.printf("[LORA DOWNLINK] Gagal baca data/CRC (Kode: %d)\n", rxState);
                 }
-            } else if (rxState == RADIOLIB_ERR_RX_TIMEOUT) {
-                Serial.println(F("[LORA DOWNLINK] Tidak ada perintah downlink (Timeout normal)."));
             } else {
-                Serial.printf("[LORA DOWNLINK] Kode status RadioLib: %d\n", rxState);
+                Serial.println(F("[LORA DOWNLINK] Tidak ada perintah downlink (Timeout normal)."));
             }
 
+            writeSX1278Register(0x12, 0xFF);
             radio.standby(); // Kembali ke standby mode hemat daya
             Serial.println(F("========================================================================\n"));
         }
@@ -662,13 +767,16 @@ static bool probeSX1278() {
         Serial.printf("   [LORA SPI PROBE] Attempt %u/3 | RegVersion=0x%02X\n", attempt, version);
         if (version == 0x12) {
             uint8_t opBefore = readSX1278Register(0x01);
-            writeSX1278Register(0x01, 0x80); // LoRa Sleep
+            // Urutan resmi SX1278: FSK Sleep (0x00) -> LoRa Sleep (0x80) -> LoRa Standby (0x81)
+            writeSX1278Register(0x01, 0x00);
+            delay(5);
+            writeSX1278Register(0x01, 0x80);
             delay(5);
             uint8_t opSleep = readSX1278Register(0x01);
-            writeSX1278Register(0x01, 0x81); // LoRa Standby
+            writeSX1278Register(0x01, 0x81);
             delay(5);
             uint8_t opStandby = readSX1278Register(0x01);
-            Serial.printf("   [LORA SPI WRITE TEST] RegOpMode: awal=0x%02X | tulis 0x80 -> 0x%02X | tulis 0x81 -> 0x%02X\n",
+            Serial.printf("   [LORA SPI WRITE TEST] RegOpMode: awal=0x%02X | LoRaSleep=0x%02X | LoRaStandby=0x%02X\n",
                           opBefore, opSleep, opStandby);
             return true;
         }
@@ -685,7 +793,7 @@ void setup() {
     Serial.println();
     Serial.println(F("========================================================================"));
     Serial.println(F(" Smart-Sanitation eSOS — Node WC Firmware Integrasi [v2.1]              "));
-    Serial.println(F(" Subsystem: MQ-137, MQ-136, JSN-SR04T, Servo TD-8120MG, & LoRa SX1278  "));
+    Serial.println(F(" Subsystem: MQ-137, MQ-136, JSN-SR04T, Servo MG90S 360, & LoRa SX1278    "));
     Serial.println(F(" Framework: Arduino-ESP32 v2.0.17 / Native Espressif FreeRTOS           "));
     Serial.println(F("========================================================================"));
 
@@ -722,9 +830,13 @@ void setup() {
     delay(50);
     Serial.println(F("[OK]"));
 
-    // 5B. Probe Register 0x42 langsung via SPI untuk verifikasi fisik sebelum RadioLib
+    // 5B. Probe Register 0x42 langsung via SPI lalu reset bersih sebelum RadioLib::begin()
     Serial.println(F("2B. Verifikasi SPI Probe RegVersion (0x42)..."));
     probeSX1278();
+    digitalWrite(PIN_LORA_RESET, LOW);
+    delay(20);
+    digitalWrite(PIN_LORA_RESET, HIGH);
+    delay(50);
 
     // 6. Inisialisasi Register Radio SX1278 dengan Retry Loop
     Serial.print(F("3. Menghubungi Register Chip Semtech SX1278... "));
@@ -732,6 +844,9 @@ void setup() {
     for (int attempt = 1; attempt <= 3; attempt++) {
         initState = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_POWER);
         if (initState == RADIOLIB_ERR_NONE) break;
+        digitalWrite(PIN_LORA_RESET, LOW);
+        delay(20);
+        digitalWrite(PIN_LORA_RESET, HIGH);
         delay(100);
     }
 
@@ -771,7 +886,7 @@ void setup() {
     BaseType_t retLoRa = xTaskCreatePinnedToCore(
         vTaskLoRaTx,
         "TaskLoRaTx",
-        4096,
+        6144,
         NULL,
         3,
         &xHandleTaskLoRaTx,
@@ -781,7 +896,7 @@ void setup() {
     if (retSensors == pdPASS && retActuator == pdPASS && retLoRa == pdPASS) {
         Serial.println(F("[BOOT] Seluruh Task FreeRTOS berhasil diluncurkan!"));
         Serial.println(F("  - TaskSensors : Core 0, Prioritas 1 (MQ-137, MQ-136, JSN-SR04T, SOS)"));
-        Serial.println(F("  - TaskActuator: Core 0, Prioritas 2 (Servo TD-8120MG pada GPIO 26)"));
+        Serial.println(F("  - TaskActuator: Core 0, Prioritas 2 (Mini Servo MG90S 360° pada GPIO 26)"));
         Serial.println(F("  - TaskLoRaTx  : Core 1, Prioritas 3 (Transmisi LoRa & Jendela Downlink)"));
     } else {
         Serial.println(F("[FATAL] Gagal membuat Task FreeRTOS! Halting."));

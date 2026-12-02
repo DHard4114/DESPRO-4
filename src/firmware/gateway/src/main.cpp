@@ -36,7 +36,7 @@
 // Gateway menunggu DOWNLINK_TX_DELAY_MS (145 ms) lalu memancarkan paket ActuatorCommand (10-byte)
 // tepat di tengah jendela dengar Node WC, kemudian segera kembali ke RX Continuous.
 #define ENABLE_GATEWAY_DOWNLINK     1   // 1 = Aktif (Uplink + Downlink Aktuator Servo)
-#define DOWNLINK_TX_DELAY_MS      145   // Jeda sinkronisasi menuju jendela RX Node WC (100..510 ms)
+#define DOWNLINK_TX_DELAY_MS      160   // Jeda sinkronisasi menuju tengah 600 ms RX Window Node WC (80..680 ms)
 
 // ==========================================
 // 1. OBJEK PERANGKAT KERAS & KERNEL FREERTOS
@@ -47,7 +47,7 @@ static SX1278 radio = new Module(
     PIN_LORA_RESET,
     RADIOLIB_NC,
     SPI,
-    SPISettings(1000000, MSBFIRST, SPI_MODE0)
+    SPISettings(250000, MSBFIRST, SPI_MODE0) // 250 kHz SPI agar stabil (sama dengan Node WC)
 );
 
 RTC_DS3231 rtc;
@@ -503,18 +503,17 @@ static bool ensureRadioRxMode() {
         return true;
     }
 
-    Serial.printf("[LORA ERROR] startReceive() gagal (Kode: %d)\n", state);
+    Serial.printf("[LORA ERROR] startReceive() gagal (Kode: %d) -> langsung recovery...\n", state);
     s_rx_fail_count++;
 
-    // Jika gagal >= 2 kali berturut-turut (misal: SX1278 brownout drop ke FSK mode -25),
-    // lakukan hardware reset dan inisialisasi ulang otomatis agar gateway tidak terjebak mode rusak.
-    if (s_rx_fail_count >= 2) {
+    // Langsung lakukan recovery pada kegagalan pertama agar tidak melewatkan 2 paket berikutnya (15-30 detik)
+    if (s_rx_fail_count >= 1) {
         Serial.println(F("[LORA RECOVERY] Memulihkan modul SX1278 via Hardware Reset & begin()..."));
         pinMode(PIN_LORA_RESET, OUTPUT);
         digitalWrite(PIN_LORA_RESET, LOW);
         vTaskDelay(pdMS_TO_TICKS(15));
         digitalWrite(PIN_LORA_RESET, HIGH);
-        vTaskDelay(pdMS_TO_TICKS(25));
+        vTaskDelay(pdMS_TO_TICKS(50));
 
         int init_state = radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_POWER);
         if (init_state == RADIOLIB_ERR_NONE) {
@@ -694,6 +693,18 @@ void vTaskLoRaRx(void *pvParameters) {
                 vTaskDelay(pdMS_TO_TICKS(DOWNLINK_TX_DELAY_MS));
                 radio.clearDio0Action();
                 int txState = radio.transmit((uint8_t*)&matchedCmd, sizeof(ActuatorCommand));
+                if (txState != RADIOLIB_ERR_NONE) {
+                    // Jika TX pertama gagal (misal state register), reset cepat & kirim ulang seketika
+                    Serial.printf("[LORA DOWNLINK RETRY] TX gagal (%d), reset SX1278 & ulangi...\n", txState);
+                    digitalWrite(PIN_LORA_RESET, LOW);
+                    vTaskDelay(pdMS_TO_TICKS(15));
+                    digitalWrite(PIN_LORA_RESET, HIGH);
+                    vTaskDelay(pdMS_TO_TICKS(40));
+                    if (radio.begin(LORA_FREQ, LORA_BW, LORA_SF, LORA_CR, LORA_SYNC_WORD, LORA_TX_POWER) == RADIOLIB_ERR_NONE) {
+                        radio.setCRC(true);
+                        txState = radio.transmit((uint8_t*)&matchedCmd, sizeof(ActuatorCommand));
+                    }
+                }
                 if (txState == RADIOLIB_ERR_NONE) {
                     Serial.printf("[LORA DOWNLINK TX SUKSES] Target=%.8s | CMD=%u | Param=%u (10 Bytes terkirim ke RX Window)\n",
                                   matchedCmd.node_code, matchedCmd.command_id, matchedCmd.parameter);

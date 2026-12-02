@@ -53,17 +53,30 @@
 // GPIO 34 (Battery ADC) tidak digunakan — tegangan baterai dipantau langsung via display LCD SCC
 
 // ==========================================
-// 2B. PARAMETER GEOMETRI TANGKI & KONVERSI PPM (Branch Amel)
+// 2B. PARAMETER GEOMETRI TANGKI & KONVERSI PPM (Branch Amel + Fallback MVP)
 // ==========================================
 #define TANK_HEIGHT_CM          13.5f   // Tinggi fisik wadah septic tank portabel (cm)
-#define SENSOR_OFFSET_ABOVE_CM  0.0f    // Jarak pemasangan sensor di atas bibir tangki (cm);
-                                        // Ubah ke misal 25.0f jika JSN-SR04T dipasang di atas zona buta 25 cm.
+#define SENSOR_OFFSET_ABOVE_CM  25.0f   // Jarak pemasangan JSN-SR04T di atas bibir tangki (cm) agar bebas zona buta ~22 cm
+#define US_BLIND_ZONE_FULL_CM   22      // Jarak < 22 cm dianggap tangki penuh (13.5 cm)
 
 // Koefisien regresi kurva datasheet Winsen MQ (sesuai branch Amel: PPM = a * (Rs/R0)^b)
 #define MQ137_PPM_A             42.69f
 #define MQ137_PPM_B             -2.71f
 #define MQ136_PPM_A             36.98f
 #define MQ136_PPM_B             -3.08f
+
+// Mode rangkaian sinyal AO sensor gas MQ (VCC modul tetap 5.0V dari Buck Converter):
+// 0 = Direct AO (kabel AO langsung ke GPIO 32/33 tanpa resistor pembagi eksternal)
+// 1 = Menggunakan resistor pembagi tegangan eksternal (R_TOP + R_BOTTOM)
+#define MQ_USE_VOLTAGE_DIVIDER   0
+
+// Parameter fallback MQ saat kalibrasi NVS ('mq_cal') belum diisi di Flash
+#define MQ_FALLBACK_R_TOP_OHM    5100.0f
+#define MQ_FALLBACK_R_BOTTOM_OHM 10000.0f
+#define MQ_FALLBACK_DIV_K        (MQ_FALLBACK_R_BOTTOM_OHM / (MQ_FALLBACK_R_TOP_OHM + MQ_FALLBACK_R_BOTTOM_OHM))
+#define MQ_FALLBACK_RL_OHM       10000.0f
+#define MQ137_FALLBACK_R0_OHM    25000.0f
+#define MQ136_FALLBACK_R0_OHM    20000.0f
 
 // ==========================================
 // 3. KONTRAK PAYLOAD BINER MUTLAK
